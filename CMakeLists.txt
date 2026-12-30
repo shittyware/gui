@@ -1,8 +1,14 @@
-# gui: los widgets, en su propia librería (gui.dll / libgui.so).
-# Lienzo, fuentes, texto, imágenes, el campo de texto, los widgets y la ventana. No sabe nada del bicho: sirve
-# para otros programas. Se compila desde la raíz del monorepo o sola (cmake -S gui).
+# gui: a widget library (gui.dll / libgui.so).
+# Canvas, fonts, text, images, the text field, the widgets and the window. Built on its own (cmake -S gui) or
+# from a project that includes it with add_subdirectory.
 cmake_minimum_required(VERSION 3.16)
 project(gui C CXX)
+
+# Built on its own: the library and the demo in the same folder (on Windows the .exe needs gui.dll next to it).
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+  set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+endif()
 
 if(NOT CMAKE_CXX_STANDARD)
   set(CMAKE_CXX_STANDARD 17)
@@ -51,4 +57,9 @@ else()
 endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
   target_link_options(gui PRIVATE -s)
+endif()
+
+# Built on its own: the catalog comes too (cmake --build ... --target gui-demo).
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  add_subdirectory(demo)
 endif()

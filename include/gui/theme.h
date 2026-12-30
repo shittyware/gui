@@ -3,8 +3,7 @@
 
 #include "gui/canvas.h"
 
-// Roles de color con los que dibujan los widgets. Los valores los pone el programa (el bicho: la
-// paleta crema y marrón, ver plan.md, sección 1, "Temas: claro y oscuro").
+// The color roles the widgets draw with. The program sets the values.
 struct Theme {
   const char* name;
   Color bg;          // fondo del contenido

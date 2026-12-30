@@ -1,45 +1,206 @@
-// gui-demo: el catálogo de los widgets de gui/, como un Storybook. A la izquierda la lista, a la derecha el
-// widget elegido en todos sus estados; los que dicen "probalo" andan de verdad. Abajo, lo último que pasó.
+// gui-demo: the catalog of gui's widgets, like a Storybook. The list on the left, the chosen widget in all
+// its states on the right; the ones that say "try it" really work. At the bottom, the last thing that happened.
 //
-//   gui-demo                  la ventana
-//   gui-demo --png CARPETA    cada página a un PNG
-//   gui-demo --check CARPETA  las dibuja de nuevo y las compara con esos PNG: 1 si alguna cambió
+//   gui-demo                  the window
+//   gui-demo --png FOLDER     each page to a PNG
+//   gui-demo --check FOLDER   draws them again and compares with those PNGs: 1 if any changed
 //
-// Para agregar un widget: una función page_...() y su nombre en page_name(), page_file() y page().
+// The fonts are read from demo/fonts, copied next to the program when it is built (gui-demo-fonts/).
+// To add a widget: a page_...() function and its name in page_name(), page_file() and page().
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
 
+#include "gui/font.h"
 #include "gui/image.h"
 #include "gui/rich_text.h"
+#include "gui/text.h"
+#include "gui/theme.h"
 #include "gui/widgets.h"
 #include "gui/window.h"
-#include "os/fs.h"
 #include "stb/stb_image_write.h"
-#include "ui/palette.h"
-#include "ui/ui.h"
+
+#ifdef _WIN32
+#include <direct.h>
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
 constexpr uint32_t ICON_CHECK = 0xE668, ICON_REFRESH = 0xE5D5;
 
-constexpr int kSide = 190;    // la columna
+constexpr int kSide = 190;    // the column
 constexpr int kPad = 24;
-constexpr int kLabel = 170;   // ancho de los rótulos de cada estado
-constexpr int kLog = 32;      // la franja de abajo
+constexpr int kLabel = 170;   // width of each state's label
+constexpr int kLog = 32;      // the strip at the bottom
 constexpr int kRowH = 28;
 constexpr int kBlinkMs = 530;
 
+// --- Files ---------------------------------------------------------------------
+
+std::string exe_dir() {
+#ifdef _WIN32
+  char buf[MAX_PATH];
+  DWORD n = GetModuleFileNameA(nullptr, buf, MAX_PATH);
+  std::string p(buf, n);
+  size_t s = p.find_last_of("\\/");
+#else
+  char buf[4096];
+  ssize_t n = readlink("/proc/self/exe", buf, sizeof buf);
+  std::string p(buf, n > 0 ? (size_t)n : 0);
+  size_t s = p.rfind('/');
+#endif
+  return s == std::string::npos ? std::string(".") : p.substr(0, s);
+}
+
+std::string join_path(const std::string& dir, const std::string& name) { return dir + "/" + name; }
+
+bool read_file(const std::string& path, std::string& out) {
+  FILE* f = std::fopen(path.c_str(), "rb");
+  if (!f) return false;
+  out.clear();
+  char buf[65536];
+  size_t n;
+  while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+  std::fclose(f);
+  return true;
+}
+
+bool make_dir(const std::string& path) {
+#ifdef _WIN32
+  return _mkdir(path.c_str()) == 0 || GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+#else
+  struct stat st;
+  return mkdir(path.c_str(), 0755) == 0 || stat(path.c_str(), &st) == 0;
+#endif
+}
+
+// --- The look: fonts, text styles and colors -------------------------------------
+
+struct Style {
+  std::vector<std::string> bytes;  // the .ttf files, alive as long as the fonts
+  Font sans, sans_600, sans_800, mono, mono_medium, icons;
+  TextStyle title_lg, body_lg, body_lg_bold, body_md, body_md_bold, body_md_medium, body_sm, body_sm_medium,
+      body_sm_bold, mono_sm, mono_sm_bold, mono_md, label_md, icon_12, icon_14, icon_15;
+  Image cover96, cover42, dot32;
+
+  bool load(Font& f, const char* name) {
+    bytes.emplace_back();
+    if (!read_file(join_path(join_path(exe_dir(), "gui-demo-fonts"), name), bytes.back())) {
+      std::fprintf(stderr, "gui-demo: missing gui-demo-fonts/%s next to the program\n", name);
+      return false;
+    }
+    return f.load((const unsigned char*)bytes.back().data());
+  }
+
+  bool init() {
+    bytes.reserve(8);  // the fonts point into these strings: they must not move
+    if (!(load(sans, "Nunito-400.ttf") && load(sans_600, "Nunito-600.ttf") && load(sans_800, "Nunito-800.ttf") &&
+          load(mono, "IBMPlexMono-Regular.ttf") && load(mono_medium, "IBMPlexMono-Medium.ttf") &&
+          load(icons, "icons.ttf")))
+      return false;
+    mono.set_fallback(&sans);
+    mono_medium.set_fallback(&sans_600);
+    for (Font* f : {&sans, &sans_600, &sans_800}) f->set_fallback(&mono);
+    title_lg = {&sans_800, 18, 24};
+    body_lg = {&sans, 16, 24};
+    body_lg_bold = {&sans_800, 16, 24};
+    body_md = {&sans, 15, 22};
+    body_md_bold = {&sans_800, 15, 22};
+    body_md_medium = {&sans_600, 15, 22};
+    body_sm = {&sans, 13, 18};
+    body_sm_medium = {&sans_600, 13, 18};
+    body_sm_bold = {&sans_800, 13, 18};
+    mono_sm = {&mono, 12, 16};
+    mono_sm_bold = {&mono_medium, 12, 16};
+    mono_md = {&mono, 13, 18};
+    label_md = {&sans_600, 12, 16};
+    icon_12 = {&icons, 12, 12};
+    icon_14 = {&icons, 14, 14};
+    icon_15 = {&icons, 15, 15};
+    cover96 = gradient(96);
+    cover42 = image_placeholder_cover(42);
+    dot32 = dot(32);
+    return true;
+  }
+
+  // A square with a diagonal gradient, to show off images.
+  static Image gradient(int s) {
+    Image img;
+    img.w = img.h = s;
+    img.rgba.resize((size_t)s * s * 4);
+    for (int y = 0; y < s; ++y)
+      for (int x = 0; x < s; ++x) {
+        unsigned char* p = &img.rgba[((size_t)y * s + x) * 4];
+        p[0] = (unsigned char)(255 * x / (s - 1));
+        p[1] = (unsigned char)(200 - 120 * y / (s - 1));
+        p[2] = (unsigned char)(80 + 150 * (s - 1 - x) / (s - 1));
+        p[3] = 255;
+      }
+    return img;
+  }
+
+  // A round dot that fades out to its edge: an image with transparency.
+  static Image dot(int s) {
+    Image img;
+    img.w = img.h = s;
+    img.rgba.resize((size_t)s * s * 4);
+    float c = (s - 1) / 2.0f;
+    for (int y = 0; y < s; ++y)
+      for (int x = 0; x < s; ++x) {
+        float d = std::sqrt((x - c) * (x - c) + (y - c) * (y - c)) / c;
+        unsigned char* p = &img.rgba[((size_t)y * s + x) * 4];
+        p[0] = 0xF7, p[1] = 0xEF, p[2] = 0xE6;
+        p[3] = (unsigned char)(255 * std::max(0.0f, std::min(1.0f, 1.0f - d)));
+      }
+    return img;
+  }
+};
+
+// Dark, with a yellow accent.
+const Theme& demo_theme() {
+  static const Theme t = [] {
+    Theme t{};
+    t.name = "demo";
+    t.bg = 0x120E0B;
+    t.sidebar = 0x1B1511;
+    t.hover = 0x261D17;
+    t.line = 0x3C2E24;
+    t.text = 0xF7EFE6;
+    t.text2 = 0xB29B88;
+    t.accent = 0xFFE600;
+    t.close_bg = 0xFFB4AB;
+    t.close_fg = 0x690004;
+    t.error = 0xFFB4AB;
+    t.selection = 0x3A320A;
+    t.bar_bg = 0x1B1511;
+    t.bar_fg = 0xF7EFE6;
+    t.bar_line = 0x3C2E24;
+    t.disc_line = 0xFFE600;
+    t.accent_bg = 0x2D2507;
+    t.accent_fg = 0xFFF380;
+    t.on_accent = 0x141002;
+    t.raised = 0x261D17;
+    for (int i = 0; i < 256; ++i) t.text_lut[i] = (uint8_t)i;  // light text on dark: no correction
+    return t;
+  }();
+  return t;
+}
+
 enum {
-  Z_NAV = 1,            // + página
-  Z_FIELD = 100,        // + campo
+  Z_NAV = 1,            // + page
+  Z_FIELD = 100,        // + field
   Z_ACTION = 200,
   Z_MODES = 300,
   Z_PROGRESS = 400,
   Z_RICH = 500,
-  Z_STILL = 9000,       // las muestras quietas: no se clickean
+  Z_STILL = 9000,       // the still samples: not clickable
 };
 
 enum { F_PLACEHOLDER, F_SHORT, F_LONG, F_SELECTED, F_GHOST, F_MULTI, F_MANY, F_COUNT };
@@ -47,51 +208,51 @@ enum { F_PLACEHOLDER, F_SHORT, F_LONG, F_SELECTED, F_GHOST, F_MULTI, F_MANY, F_C
 class Demo : public WindowHandler {
  public:
   bool init() {
-    if (!ui_.init()) return false;
+    if (!st_.init()) return false;
     for (TextEdit& f : fields_) {
-      f.style = ui_.mono_sm;
+      f.style = st_.mono_sm;
       f.wrap = f.multiline = false;
     }
-    fields_[F_PLACEHOLDER].placeholder = "el placeholder, en gris";
-    fields_[F_SHORT].set_text("Ñandú, pingüino, corazón");
-    fields_[F_LONG].set_text("C:\\Musica\\Grindcore\\Nasum\\2004 - Shift\\una carpeta con un nombre larguísimo que no entra en el campo\\01 - Particles.mp3");
-    fields_[F_SELECTED].set_text("todo seleccionado");
+    fields_[F_PLACEHOLDER].placeholder = "the placeholder, in gray";
+    fields_[F_SHORT].set_text("Crème brûlée, naïve, façade");
+    fields_[F_LONG].set_text("C:\\Music\\Grindcore\\Nasum\\2004 - Shift\\a folder with a very long name that does not fit in the field\\01 - Particles.mp3");
+    fields_[F_SELECTED].set_text("all selected");
     fields_[F_SELECTED].select_all();
     fields_[F_GHOST].set_text("deepseek");
     fields_[F_GHOST].ghost = "-flash";
     for (int i : {F_MULTI, F_MANY}) {
-      fields_[i].style = ui_.body_md;
+      fields_[i].style = st_.body_md;
       fields_[i].wrap = fields_[i].multiline = true;
     }
-    fields_[F_MULTI].set_text("Con wrap, el texto que no entra en el ancho sigue en el renglón de abajo, y Shift+Enter corta.\nAsí.");
+    fields_[F_MULTI].set_text("With wrap, the text that does not fit in the width goes on in the line below, and Shift+Enter breaks it.\nLike this.");
     fields_[F_MANY].max_lines = 3;
-    fields_[F_MANY].set_text("uno\ndos\ntres\ncuatro\ncinco (muestra 3 renglones, el resto se scrollea)");
+    fields_[F_MANY].set_text("one\ntwo\nthree\nfour\nfive (shows 3 lines, the rest scrolls)");
 
-    rich_.append("Texto normal, ", ui_.body_lg);
-    rich_.append("negrita", ui_.body_lg_bold);
-    rich_.append(", ", ui_.body_lg);
-    rich_.append("mono", ui_.mono_md, InkRole::Accent);
-    rich_.append(", gris", ui_.body_lg, InkRole::Text2);
-    rich_.append(", error", ui_.body_lg, InkRole::Error);
-    rich_.append(" y ", ui_.body_lg);
-    rich_.append("un link", ui_.body_lg, InkRole::Accent, rich_.add_link("demo:link"));
-    rich_.append(". Cada renglón se corta después de un espacio, y unapalabramáslargaqueelanchodisponibleseparteporelmedio.\n"
-                 "Otro párrafo, después de un salto.", ui_.body_lg);
+    rich_.append("Plain text, ", st_.body_lg);
+    rich_.append("bold", st_.body_lg_bold);
+    rich_.append(", ", st_.body_lg);
+    rich_.append("mono", st_.mono_md, InkRole::Accent);
+    rich_.append(", gray", st_.body_lg, InkRole::Text2);
+    rich_.append(", error", st_.body_lg, InkRole::Error);
+    rich_.append(" and ", st_.body_lg);
+    rich_.append("a link", st_.body_lg, InkRole::Accent, rich_.add_link("demo:link"));
+    rich_.append(". Each line breaks after a space, and awordlongerthantheavailablewidthissplitinthemiddle.\n"
+                 "Another paragraph, after a break.", st_.body_lg);
     return true;
   }
 
-  // --- Dibujo -----------------------------------------------------------------
+  // --- Drawing -----------------------------------------------------------------
 
   static constexpr int kPages = 10;
   const char* page_name(int p) const {
-    static const char* const names[kPages] = {"texto", "colores", "íconos", "field", "action",
-                                              "modes", "progress", "texto con formato", "imágenes", "formas"};
+    static const char* const names[kPages] = {"text", "colors", "icons", "field", "action",
+                                              "modes", "progress", "rich text", "images", "shapes"};
     return names[p];
   }
-  // El nombre del PNG: sin acentos ni espacios.
+  // The PNG's name: no spaces.
   static const char* page_file(int p) {
-    static const char* const names[kPages] = {"texto", "colores", "iconos", "field", "action",
-                                              "modes", "progress", "rich_text", "imagenes", "formas"};
+    static const char* const names[kPages] = {"text", "colors", "icons", "field", "action",
+                                              "modes", "progress", "rich_text", "images", "shapes"};
     return names[p];
   }
 
@@ -100,14 +261,14 @@ class Demo : public WindowHandler {
     return cv_;
   }
 
-  // La página entera, sin la columna ni nada del mouse.
+  // The whole page, without the column or anything from the mouse.
   const Canvas& still(int p) {
     page_ = p;
     hover_ = 0;
     focus_ = 0;
     scroll_ = 0;
     const int w = 820;
-    for (int pass = 0; pass < 2; ++pass) {  // la primera mide el alto
+    for (int pass = 0; pass < 2; ++pass) {  // the first one measures the height
       cv_.resize(w, pass ? content_h_ : 100);
       cv_.clear(th().bg);
       zones_.clear();
@@ -116,7 +277,7 @@ class Demo : public WindowHandler {
     return cv_;
   }
 
-  // --- Eventos ----------------------------------------------------------------
+  // --- Events ----------------------------------------------------------------
 
   void on_event(const WinEvent& e) override {
     switch (e.type) {
@@ -141,8 +302,8 @@ class Demo : public WindowHandler {
   }
 
  private:
-  const Theme& th() const { return theme_bicho(); }
-  Gui gui(int hover) { return Gui{cv_, th(), zones_, hover}; }
+  const Theme& th() const { return demo_theme(); }
+  Gui gui(int hover) { return Gui{cv_, th(), zones_, hover, focus_}; }
   TextEdit* focused() {
     int i = focus_ - Z_FIELD;
     return i >= 0 && i < F_COUNT ? &fields_[i] : nullptr;
@@ -173,23 +334,23 @@ class Demo : public WindowHandler {
       Rect r{0, 12 + i * kRowH, kSide - 1, kRowH};
       bool on = i == page_, hot = hover_ == Z_NAV + i;
       if (on || hot) cv_.fill_rect(r, on ? th().accent_bg : th().hover);
-      g.text(on ? ui_.body_sm_bold : ui_.body_sm, 16, r.y + 5.0f, page_name(i), on ? th().accent_fg : hot ? th().text : th().text2);
+      g.text(on ? st_.body_sm_bold : st_.body_sm, 16, r.y + 5.0f, page_name(i), on ? th().accent_fg : hot ? th().text : th().text2);
       zones_.add(r, Z_NAV + i);
     }
 
     cv_.fill_rect(Rect{kSide, h - kLog, w - kSide, kLog}, th().sidebar);
     g.hline(kSide, h - kLog, w - kSide, th().line);
-    g.text(ui_.mono_sm, kSide + kPad, h - kLog + 8.0f, ellipsize(ui_.mono_sm, log_, w - kSide - 2.0f * kPad), th().text2);
+    g.text(st_.mono_sm, kSide + kPad, h - kLog + 8.0f, ellipsize(st_.mono_sm, log_, w - kSide - 2.0f * kPad), th().text2);
   }
 
-  // `y_` baja a medida que se dibuja; x_ y w_ son la columna de las muestras.
+  // `y_` goes down as things are drawn; x_ and w_ are the column of the samples.
   void page(int left, int top, int w) {
     left_ = (float)left + kPad;
     x_ = left_ + kLabel;
     w_ = (float)(w - 2 * kPad - kLabel);
     y_ = (float)top + kPad;
     Gui g = gui(0);
-    g.text(ui_.title_lg, left_, y_, page_name(page_), th().text);
+    g.text(st_.title_lg, left_, y_, page_name(page_), th().text);
     y_ += 24 + 20;
     switch (page_) {
       case 0: page_text(); break;
@@ -206,38 +367,38 @@ class Demo : public WindowHandler {
     content_h_ = (int)std::ceil(y_ - top) + kPad;
   }
 
-  void label(const char* s) { gui(0).text(ui_.mono_sm, left_, y_, s, th().text2); }
+  void label(const char* s) { gui(0).text(st_.mono_sm, left_, y_, s, th().text2); }
   void next(float h) { y_ += h + 16; }
 
   void page_text() {
     Gui g = gui(0);
     const std::pair<const char*, const TextStyle*> styles[] = {
-        {"title_lg", &ui_.title_lg},       {"body_lg", &ui_.body_lg},       {"body_lg_bold", &ui_.body_lg_bold},
-        {"body_md", &ui_.body_md},         {"body_md_medium", &ui_.body_md_medium}, {"body_md_bold", &ui_.body_md_bold},
-        {"body_sm", &ui_.body_sm},         {"body_sm_medium", &ui_.body_sm_medium}, {"body_sm_bold", &ui_.body_sm_bold},
-        {"label_md", &ui_.label_md},       {"mono_md", &ui_.mono_md},       {"mono_sm", &ui_.mono_sm},
-        {"mono_sm_bold", &ui_.mono_sm_bold}};
+        {"title_lg", &st_.title_lg},       {"body_lg", &st_.body_lg},       {"body_lg_bold", &st_.body_lg_bold},
+        {"body_md", &st_.body_md},         {"body_md_medium", &st_.body_md_medium}, {"body_md_bold", &st_.body_md_bold},
+        {"body_sm", &st_.body_sm},         {"body_sm_medium", &st_.body_sm_medium}, {"body_sm_bold", &st_.body_sm_bold},
+        {"label_md", &st_.label_md},       {"mono_md", &st_.mono_md},       {"mono_sm", &st_.mono_sm},
+        {"mono_sm_bold", &st_.mono_sm_bold}};
     for (const auto& [name, st] : styles) {
       label(name);
       char sz[32];
       std::snprintf(sz, sizeof sz, "  %g/%g", st->size, st->line_height);
-      g.text(*st, x_, y_, std::string("Ñandú, corazón, ¿qué suena? 0123") + sz, th().text);
+      g.text(*st, x_, y_, std::string("Crème brûlée, naïve façade? 0123") + sz, th().text);
       y_ += st->line_height + 8;
     }
     y_ += 8;
-    label("opacidad 1 / 0.6 / 0.3");
+    label("opacity 1 / 0.6 / 0.3");
     float x = x_;
-    for (float op : {1.0f, 0.6f, 0.3f}) x += g.text(ui_.body_md, x, y_, "texto", th().text, op) + 16;
+    for (float op : {1.0f, 0.6f, 0.3f}) x += g.text(st_.body_md, x, y_, "text", th().text, op) + 16;
     next(22);
     label("tracked");
-    g.tracked(ui_.mono_sm, x_, y_, "tu colección", 1.5f, th().text2);
+    g.tracked(st_.mono_sm, x_, y_, "your collection", 1.5f, th().text2);
     next(16);
-    const std::string path = "C:\\Musica\\Grindcore\\Nasum\\2004 - Shift\\01 - Particles.mp3";
+    const std::string path = "C:\\Music\\Grindcore\\Nasum\\2004 - Shift\\01 - Particles.mp3";
     label("ellipsize");
-    g.text(ui_.mono_sm, x_, y_, ellipsize(ui_.mono_sm, path, 260), th().text);
+    g.text(st_.mono_sm, x_, y_, ellipsize(st_.mono_sm, path, 260), th().text);
     next(16);
     label("ellipsize_middle");
-    g.text(ui_.mono_sm, x_, y_, ellipsize_middle(ui_.mono_sm, path, 260), th().text);
+    g.text(st_.mono_sm, x_, y_, ellipsize_middle(st_.mono_sm, path, 260), th().text);
     next(16);
   }
 
@@ -257,7 +418,7 @@ class Demo : public WindowHandler {
       cv_.stroke_round_rect(r, 0, t.line);
       char hex[16];
       std::snprintf(hex, sizeof hex, "#%06X", (unsigned)c);
-      g.text(ui_.mono_sm, x_ + 96, y_, hex, t.text);
+      g.text(st_.mono_sm, x_ + 96, y_, hex, t.text);
       y_ += 26;
     }
   }
@@ -277,20 +438,20 @@ class Demo : public WindowHandler {
     for (const auto& [name, cp] : icons) {
       label(name);
       float x = x_;
-      for (const TextStyle* s : {&ui_.icon_12, &ui_.icon_14, &ui_.icon_15}) {
+      for (const TextStyle* s : {&st_.icon_12, &st_.icon_14, &st_.icon_15}) {
         g.icon(cp, *s, x, y_ + std::round((16 - s->size) / 2), th().text);
         x += 32;
       }
       char hex[16];
       std::snprintf(hex, sizeof hex, "0x%04X", (unsigned)cp);
-      g.text(ui_.mono_sm, x, y_, hex, th().text2);
+      g.text(st_.mono_sm, x, y_, hex, th().text2);
       y_ += 24;
     }
   }
 
   void field_row(const char* name, int i, float w) {
     label(name);
-    // En las fotos no hay foco: se ve como con el foco, así salen el caret, la selección y la sugerencia.
+    // Pictures have no focus: drawn as focused, so the caret, the selection and the suggestion show.
     bool on = focus_ == Z_FIELD + i || (shot_ && i != F_PLACEHOLDER);
     gui(hover_).field(fields_[i], Z_FIELD + i, x_, y_, w, on, shot_ || caret_on_);
     float h = fields_[i].height();
@@ -299,35 +460,35 @@ class Demo : public WindowHandler {
   }
   void page_field() {
     const float w = std::min(w_, 420.0f);
-    field_row("vacío", F_PLACEHOLDER, w);
-    field_row("con texto", F_SHORT, w);
-    field_row("no entra", F_LONG, w);
-    field_row("seleccionado", F_SELECTED, w);
-    field_row("con sugerencia", F_GHOST, w);
-    field_row("varias líneas", F_MULTI, w);
+    field_row("empty", F_PLACEHOLDER, w);
+    field_row("with text", F_SHORT, w);
+    field_row("does not fit", F_LONG, w);
+    field_row("selected", F_SELECTED, w);
+    field_row("with a suggestion", F_GHOST, w);
+    field_row("several lines", F_MULTI, w);
     field_row("max_lines = 3", F_MANY, w);
-    note("Probalos: clic, doble y triple clic, arrastrar, Ctrl+A/C/X/V/Z/Y, Ctrl+flechas, Enter, Esc. La raya de abajo es de este catálogo.");
+    note("Try them: click, double and triple click, drag, Ctrl+A/C/X/V/Z/Y, Ctrl+arrows, Enter, Esc, Tab. The line below is this catalog's.");
   }
 
   void page_action() {
     struct Row { const char* name; uint32_t lead, trail; int zone; const Color* color; };
-    const Row rows[] = {{"solo texto", 0, 0, 1, nullptr},
-                        {"ícono antes", ICON_CHECK, 0, 2, nullptr},
-                        {"ícono después", 0, ICON_REFRESH, 3, nullptr},
-                        {"los dos", ICON_CHECK, ICON_REFRESH, 4, nullptr},
-                        {"sin zona (rótulo)", ICON_CHECK, 0, 0, &th().text2},
-                        {"con color (error)", 0, ICON_REFRESH, 5, &th().error}};
+    const Row rows[] = {{"text only", 0, 0, 1, nullptr},
+                        {"icon before", ICON_CHECK, 0, 2, nullptr},
+                        {"icon after", 0, ICON_REFRESH, 3, nullptr},
+                        {"both", ICON_CHECK, ICON_REFRESH, 4, nullptr},
+                        {"no zone (a label)", ICON_CHECK, 0, 0, &th().text2},
+                        {"with a color (error)", 0, ICON_REFRESH, 5, &th().error}};
     Gui head = gui(0);
-    head.text(ui_.mono_sm, x_, y_, "probalo", th().text2);
-    head.text(ui_.mono_sm, x_ + 170, y_, "normal", th().text2);
-    head.text(ui_.mono_sm, x_ + 320, y_, "con el mouse", th().text2);
+    head.text(st_.mono_sm, x_, y_, "try it", th().text2);
+    head.text(st_.mono_sm, x_ + 170, y_, "normal", th().text2);
+    head.text(st_.mono_sm, x_ + 320, y_, "mouse over", th().text2);
     next(16);
     for (const Row& r : rows) {
       label(r.name);
       auto at = [&](float right, int hover, int zone) {
-        gui(hover).action(ui_.mono_sm, ui_.icon_12, right, y_, "escanear", r.lead, r.trail, zone, r.color);
+        gui(hover).action(st_.mono_sm, st_.icon_12, right, y_, "scan", r.lead, r.trail, zone, r.color);
       };
-      // Alineado a la derecha: `right` es el borde de cada columna.
+      // Right-aligned: `right` is each column's edge.
       at(x_ + 110, hover_, r.zone ? Z_ACTION + r.zone : 0);
       at(x_ + 280, 0, r.zone ? Z_STILL : 0);
       at(x_ + 430, Z_STILL, r.zone ? Z_STILL : 0);
@@ -336,48 +497,48 @@ class Demo : public WindowHandler {
   }
 
   void page_modes() {
-    const std::vector<std::string> items = {"todo el disco", "una carpeta", "nada"};
-    auto base = [&] { return std::round(baseline_for(ui_.mono_sm, y_)); };
-    label("probalo");
-    gui(hover_).modes(ui_.mono_sm, x_, base(), items, mode_, false, Z_MODES);
+    const std::vector<std::string> items = {"whole disk", "a folder", "nothing"};
+    auto base = [&] { return std::round(baseline_for(st_.mono_sm, y_)); };
+    label("try it");
+    gui(hover_).modes(st_.mono_sm, x_, base(), items, mode_, false, Z_MODES);
     next(16);
-    label("elegida la primera");
-    gui(0).modes(ui_.mono_sm, x_, base(), items, 0, false, Z_STILL);
+    label("first one chosen");
+    gui(0).modes(st_.mono_sm, x_, base(), items, 0, false, Z_STILL);
     next(16);
-    label("mouse en la segunda");
-    gui(Z_STILL + 1).modes(ui_.mono_sm, x_, base(), items, 0, false, Z_STILL);
+    label("mouse on the second");
+    gui(Z_STILL + 1).modes(st_.mono_sm, x_, base(), items, 0, false, Z_STILL);
     next(16);
-    label("ninguna elegida");
-    gui(0).modes(ui_.mono_sm, x_, base(), {"no", "sí"}, -1, false, Z_STILL);
+    label("none chosen");
+    gui(0).modes(st_.mono_sm, x_, base(), {"no", "yes"}, -1, false, Z_STILL);
     next(16);
-    label("la segunda apagada");
-    gui(0).modes(ui_.mono_sm, x_, base(), items, 0, false, Z_STILL, 1u << 1);
+    label("second one off");
+    gui(0).modes(st_.mono_sm, x_, base(), items, 0, false, Z_STILL, 1u << 1);
     next(16);
-    label("a la derecha");
-    gui(0).modes(ui_.mono_sm, x_ + std::min(w_, 420.0f), base(), items, 2, true, Z_STILL);
+    label("right-aligned");
+    gui(0).modes(st_.mono_sm, x_ + std::min(w_, 420.0f), base(), items, 2, true, Z_STILL);
     next(16);
   }
 
   void page_progress() {
     const float w = std::min(w_, 420.0f);
-    label("probalo (arrastrá)");
+    label("try it (drag)");
     gui(hover_).progress(x_, y_ + 6, w, 4, progress_);
     zones_.add(Rect{(int)x_, (int)y_ - 2, (int)w, 20}, Z_PROGRESS);
     next(16);
-    const std::pair<const char*, float> ps[] = {{"0", 0}, {"0.001", 0.001f}, {"0.5", 0.5f}, {"1", 1}, {"1.5 (se pasa)", 1.5f}};
+    const std::pair<const char*, float> ps[] = {{"0", 0}, {"0.001", 0.001f}, {"0.5", 0.5f}, {"1", 1}, {"1.5 (too much)", 1.5f}};
     for (const auto& [name, p] : ps) {
       label(name);
       gui(0).progress(x_, y_ + 6, w, 4, p);
       next(16);
     }
-    label("de 10 de alto");
+    label("10 high");
     gui(0).progress(x_, y_ + 3, w, 10, 0.54f);
     next(16);
   }
 
   void rich_row(const char* name, float w, float indent, int a, int b, int hover_link, bool live) {
     label(name);
-    RichLayout lay = layout_rich(rich_, ui_.body_lg, w, indent);
+    RichLayout lay = layout_rich(rich_, st_.body_lg, w, indent);
     RichDraw d;
     d.theme = &th();
     d.sel_a = a;
@@ -394,15 +555,15 @@ class Demo : public WindowHandler {
   }
   void page_rich() {
     const float w = std::min(w_, 560.0f);
-    rich_row("probalo", w, 0, std::min(sel_a_, sel_b_), std::max(sel_a_, sel_b_), hover_link_, true);
-    rich_row("seleccionado", w, 0, 8, 60, -1, false);
-    rich_row("mouse en el link", w, 0, 0, 0, 0, false);
-    rich_row("angosto", std::min(w_, 220.0f), 0, 0, 0, -1, false);
+    rich_row("try it", w, 0, std::min(sel_a_, sel_b_), std::max(sel_a_, sel_b_), hover_link_, true);
+    rich_row("selected", w, 0, 8, 60, -1, false);
+    rich_row("mouse on the link", w, 0, 0, 0, 0, false);
+    rich_row("narrow", std::min(w_, 220.0f), 0, 0, 0, -1, false);
     rich_row("indent = 40", w, 40, 0, 0, -1, false);
   }
 
   void page_images() {
-    const Image& img = ui_.no_cover96;
+    const Image& img = st_.cover96;
     label("radius 0 / 8 / 48");
     int x = (int)x_, y = (int)y_;
     for (int r : {0, 8, 48}) {
@@ -410,14 +571,14 @@ class Demo : public WindowHandler {
       x += 112;
     }
     next(96);
-    label("opacidad 1 / 0.6 / 0.3");
+    label("opacity 1 / 0.6 / 0.3");
     x = (int)x_, y = (int)y_;
     for (float op : {1.0f, 0.6f, 0.3f}) {
       cv_.draw_image(img, x, y, 8, op);
       x += 112;
     }
     next(96);
-    label("draw_disc, girando");
+    label("draw_disc, turning");
     for (int i = 0; i < 4; ++i) cv_.draw_disc(img, x_ + 48 + i * 112, y_ + 48, i * 0.785398f);
     next(96);
     label("image_scale 64/32/16");
@@ -427,13 +588,13 @@ class Demo : public WindowHandler {
       x += s + 16;
     }
     next(64);
-    label("con transparencia");
-    cv_.draw_image(ui_.avatar, (int)x_, (int)y_);
+    label("with transparency");
+    cv_.draw_image(st_.dot32, (int)x_, (int)y_);
     cv_.fill_rect(Rect{(int)x_ + 48, (int)y_, 32, 32}, th().accent);
-    cv_.draw_image(ui_.avatar, (int)x_ + 48, (int)y_);
+    cv_.draw_image(st_.dot32, (int)x_ + 48, (int)y_);
     next(32);
     label("placeholder_cover");
-    cv_.draw_image(ui_.cover42, (int)x_, (int)y_);
+    cv_.draw_image(st_.cover42, (int)x_, (int)y_);
     next(42);
   }
 
@@ -475,15 +636,15 @@ class Demo : public WindowHandler {
 
   void note(const char* s) {
     RichText r;
-    r.append(s, ui_.body_sm, InkRole::Text2);
-    RichLayout lay = layout_rich(r, ui_.body_sm, w_);
+    r.append(s, st_.body_sm, InkRole::Text2);
+    RichLayout lay = layout_rich(r, st_.body_sm, w_);
     RichDraw d;
     d.theme = &th();
     draw_rich(cv_, r, lay, x_, y_, d);
     next(lay.height);
   }
 
-  // --- Entrada ----------------------------------------------------------------
+  // --- Input ----------------------------------------------------------------
 
   void scroll_by(int d) { scroll_ = std::max(0, std::min(scroll_ + d, content_h_ - view_h_)); }
 
@@ -495,8 +656,8 @@ class Demo : public WindowHandler {
     log_ = page_name(p);
   }
 
-  // Dónde está el mouse adentro de un campo (los campos se dibujan desde la esquina de su zona, salvo si
-  // está scrolleado a medias: por eso se guarda cuánto se recortó arriba).
+  // Where the mouse is inside a field (fields are drawn from their zone's corner, unless half scrolled out:
+  // that is why how much was cut at the top is worked out).
   bool in_field(int z, int x, int y, float& lx, float& ly) {
     const Zone* zn = zones_.find(z);
     if (!zn) return false;
@@ -535,7 +696,7 @@ class Demo : public WindowHandler {
   }
 
   int count_clicks(const WinEvent& e) {
-    // Los seguidos en el mismo lugar: 2 elige la palabra y 3 el párrafo.
+    // Clicks in a row at the same spot: 2 picks the word and 3 the paragraph.
     bool same = std::abs(e.x - click_x_) < 4 && std::abs(e.y - click_y_) < 4 && now_ms() - click_t_ < 450;
     clicks_ = same ? clicks_ % 3 + 1 : 1;
     click_x_ = e.x;
@@ -577,10 +738,10 @@ class Demo : public WindowHandler {
     if (z >= Z_NAV && z < Z_NAV + kPages) {
       go(z - Z_NAV);
     } else if (z > Z_ACTION && z < Z_MODES) {
-      log_ = "action: clic en la zona " + std::to_string(z) + " (van " + std::to_string(++count_) + ")";
+      log_ = "action: click on zone " + std::to_string(z) + " (" + std::to_string(++count_) + " so far)";
     } else if (z >= Z_MODES && z < Z_PROGRESS) {
       mode_ = z - Z_MODES;
-      log_ = "modes: elegida la " + std::to_string(mode_);
+      log_ = "modes: chose " + std::to_string(mode_);
     } else if (z == Z_RICH && sel_a_ == sel_b_) {
       int l = link_at(e.x, e.y);
       if (l >= 0) log_ = "link: " + rich_.links[l];
@@ -605,7 +766,7 @@ class Demo : public WindowHandler {
       if (e.key == KEY_A) sel_a_ = 0, sel_b_ = rich_.chars;
       if (e.key == KEY_C && sel_a_ != sel_b_) {
         clipboard_set(rich_lay_.slice(rich_.text, std::min(sel_a_, sel_b_), std::max(sel_a_, sel_b_)));
-        log_ = "copiado";
+        log_ = "copied";
       }
       return;
     }
@@ -636,7 +797,7 @@ class Demo : public WindowHandler {
   void set_shot(bool on) { shot_ = on; }
 
  private:
-  Ui ui_;
+  Style st_;
   Canvas cv_;
   Zones zones_;
   TextEdit fields_[F_COUNT];
@@ -644,7 +805,7 @@ class Demo : public WindowHandler {
   RichLayout rich_lay_;
   float rich_x_ = 0, rich_y_ = 0;
   int sel_a_ = 0, sel_b_ = 0, hover_link_ = -1;
-  std::string log_ = "flechas o clic: cambiar de widget";
+  std::string log_ = "arrows or click: change widget";
   int page_ = 0, hover_ = 0, focus_ = 0, pressed_ = 0, drag_ = 0, scroll_ = 0;
   int content_h_ = 0, view_h_ = 0;
   float left_ = 0, x_ = 0, y_ = 0, w_ = 0;
@@ -665,10 +826,10 @@ std::vector<unsigned char> rgb_of(const Canvas& cv) {
 }
 
 int shots(Demo& demo, const std::string& dir, bool check) {
-  font_system_fallback(false);  // que no dependa de las fuentes de la máquina
+  font_system_fallback(false);  // not depending on the machine's fonts
   demo.set_shot(true);
-  if (!check && !make_dirs(dir)) {
-    std::fprintf(stderr, "no se puede crear %s\n", dir.c_str());
+  if (!check && !make_dir(dir)) {
+    std::fprintf(stderr, "cannot create %s\n", dir.c_str());
     return 1;
   }
   int bad = 0;
@@ -678,7 +839,7 @@ int shots(Demo& demo, const std::string& dir, bool check) {
     const std::vector<unsigned char> now = rgb_of(cv);
     if (!check) {
       bool ok = stbi_write_png(file.c_str(), cv.width(), cv.height(), 3, now.data(), cv.width() * 3) != 0;
-      std::printf("%s %s\n", ok ? "ok" : "FALLÓ", file.c_str());
+      std::printf("%s %s\n", ok ? "ok" : "FAILED", file.c_str());
       bad += !ok;
       continue;
     }
@@ -686,16 +847,16 @@ int shots(Demo& demo, const std::string& dir, bool check) {
     Image old;
     if (read_file(file, bytes)) old = image_decode((const unsigned char*)bytes.data(), bytes.size());
     if (old.empty()) {
-      std::printf("falta      %s\n", file.c_str());
+      std::printf("missing    %s\n", file.c_str());
       ++bad;
     } else if (old.w != cv.width() || old.h != cv.height()) {
-      std::printf("cambió     %s: era %dx%d y es %dx%d\n", file.c_str(), old.w, old.h, cv.width(), cv.height());
+      std::printf("changed    %s: was %dx%d and is %dx%d\n", file.c_str(), old.w, old.h, cv.width(), cv.height());
       ++bad;
     } else {
       size_t diff = 0;
       for (size_t i = 0; i < now.size() / 3; ++i) diff += !std::equal(&now[i * 3], &now[i * 3] + 3, &old.rgba[i * 4]);
-      if (diff) std::printf("cambió     %s: %u píxeles\n", file.c_str(), (unsigned)diff);
-      else std::printf("igual      %s\n", file.c_str());
+      if (diff) std::printf("changed    %s: %u pixels\n", file.c_str(), (unsigned)diff);
+      else std::printf("same       %s\n", file.c_str());
       bad += diff != 0;
     }
   }
@@ -705,10 +866,10 @@ int shots(Demo& demo, const std::string& dir, bool check) {
 int run(int argc, char** argv) {
   static Demo demo;
   if (!demo.init()) return 3;
-  std::vector<std::string> args = utf8_args(argc, argv);
+  std::vector<std::string> args(argv, argv + argc);
   if (args.size() == 3 && (args[1] == "--png" || args[1] == "--check")) return shots(demo, args[2], args[1] == "--check");
   if (args.size() > 1) {
-    std::fprintf(stderr, "gui-demo [--png CARPETA | --check CARPETA]\n");
+    std::fprintf(stderr, "gui-demo [--png FOLDER | --check FOLDER]\n");
     return 2;
   }
   WindowSpec spec;
@@ -727,11 +888,9 @@ int run(int argc, char** argv) {
 }  // namespace
 
 #ifdef _WIN32
-#include <windows.h>
 double Demo::now_ms() { return (double)GetTickCount(); }
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) { return run(__argc, __argv); }
 #else
-#include <time.h>
 double Demo::now_ms() {
   timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);

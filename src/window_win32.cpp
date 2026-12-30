@@ -136,8 +136,8 @@ bool autohide_taskbar(HWND hwnd, UINT edge) {
   return SHAppBarMessage(0x0000000B /* ABM_GETAUTOHIDEBAREX */, &ab) != 0;
 }
 
-const UINT WM_BICHO_WAKE = WM_APP + 1;
-const UINT WM_BICHO_HOTBTN = WM_APP + 2;  // from the mouse hook: wParam 1 = pressed, 0 = released
+const UINT WM_GUI_WAKE = WM_APP + 1;
+const UINT WM_GUI_HOTBTN = WM_APP + 2;  // from the mouse hook: wParam 1 = pressed, 0 = released
 int g_hot_button = 0;
 HHOOK g_mouse_hook = nullptr;
 // The hook runs on its own thread, with its own queue: Windows hands it every mouse move of the whole system
@@ -434,7 +434,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
 
-    case WM_BICHO_WAKE: {
+    case WM_GUI_WAKE: {
       InterlockedExchange(&g_wake_pending, 0);
       WinEvent e;
       e.type = WinEvent::Wake;
@@ -464,7 +464,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       DestroyWindow(hwnd);
       return 0;
 
-    case WM_BICHO_HOTBTN: {
+    case WM_GUI_HOTBTN: {
       WinEvent e;
       e.type = wp ? WinEvent::HotButtonDown : WinEvent::HotButtonUp;
       send(e);
@@ -762,7 +762,7 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM wp, LPARAM lp) {
     // The click we replay ourselves (SendInput) passes through.
     if (b && b == g_hot_button && !(m->flags & LLMHF_INJECTED)) {
       bool down = wp == WM_XBUTTONDOWN || wp == WM_MBUTTONDOWN;
-      PostMessageA(g_hwnd, WM_BICHO_HOTBTN, down ? 1 : 0, 0);
+      PostMessageA(g_hwnd, WM_GUI_HOTBTN, down ? 1 : 0, 0);
       if (down) g_hot_down_at = m->time;
       else if (m->time - g_hot_down_at < kHotShortMs) PostThreadMessageA(g_hook_tid, WM_HOOK_REPLAY, (WPARAM)b, 0);
       return 1;
@@ -910,7 +910,7 @@ void open_url(const std::string& url) {
 void window_wake() {
   // Called from other threads: several notifications in a row merge into one message.
   HWND h = g_hwnd;
-  if (h && InterlockedExchange(&g_wake_pending, 1) == 0) PostMessageA(h, WM_BICHO_WAKE, 0, 0);
+  if (h && InterlockedExchange(&g_wake_pending, 1) == 0) PostMessageA(h, WM_GUI_WAKE, 0, 0);
 }
 
 void window_raise() {

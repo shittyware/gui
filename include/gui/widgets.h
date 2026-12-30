@@ -1,7 +1,7 @@
 #pragma once
 // Los widgets: cada uno se dibuja en el cuadro y deja su zona clickeable. El programa guarda su
 // propio estado (qué opción está elegida, qué campo tiene el foco) y le dice a cada widget cómo
-// dibujarse; con la zona que quedó bajo el mouse sabe qué se clickeó. Nada de esto sabe del bicho:
+// dibujarse; con la zona que quedó bajo el mouse sabe qué se clickeó. Nada de esto sabe del programa:
 // los colores llegan en un Theme, las fuentes en TextStyle y los íconos como códigos de carácter.
 #include <cstdint>
 #include <functional>

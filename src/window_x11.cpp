@@ -172,7 +172,7 @@ double g_timer_next = 0;
 int g_wake_pipe[2] = {-1, -1};  // window_wake() escribe un byte desde otro hilo
 
 Atom WM_DELETE;
-Atom CLIPBOARD, UTF8_STRING, TARGETS, INCR, BICHO_SEL, TEXT_ATOM;
+Atom CLIPBOARD, UTF8_STRING, TARGETS, INCR, GUI_SEL, TEXT_ATOM;
 
 // --- Portapapeles -----------------------------------------------------------
 // Lo que copiamos nosotros (somos dueños de CLIPBOARD mientras nadie más copie).
@@ -323,7 +323,7 @@ void on_selection_notify(const XSelectionEvent& se) {
     // El dueño no sabe dar UTF-8: probar con STRING (Latin-1) una vez.
     if (!g_paste_tried_string) {
       g_paste_tried_string = true;
-      XConvertSelection(g_dpy, CLIPBOARD, XA_STRING, BICHO_SEL, g_win, CurrentTime);
+      XConvertSelection(g_dpy, CLIPBOARD, XA_STRING, GUI_SEL, g_win, CurrentTime);
       return;
     }
     finish_paste(false);
@@ -333,7 +333,7 @@ void on_selection_notify(const XSelectionEvent& se) {
   int format;
   unsigned long n, after;
   unsigned char* data = nullptr;
-  XGetWindowProperty(g_dpy, g_win, BICHO_SEL, 0, 0x7FFFFFFF, True, AnyPropertyType, &type, &format, &n, &after,
+  XGetWindowProperty(g_dpy, g_win, GUI_SEL, 0, 0x7FFFFFFF, True, AnyPropertyType, &type, &format, &n, &after,
                      &data);
   if (type == INCR) {
     // Viene por partes: cada PropertyNewValue trae una; la vacía es la última.
@@ -357,12 +357,12 @@ void on_selection_notify(const XSelectionEvent& se) {
 }
 
 void continue_incr_receive(const XPropertyEvent& pe) {
-  if (!g_paste_incr || pe.window != g_win || pe.atom != BICHO_SEL || pe.state != PropertyNewValue) return;
+  if (!g_paste_incr || pe.window != g_win || pe.atom != GUI_SEL || pe.state != PropertyNewValue) return;
   Atom type;
   int format;
   unsigned long n, after;
   unsigned char* data = nullptr;
-  XGetWindowProperty(g_dpy, g_win, BICHO_SEL, 0, 0x7FFFFFFF, True, AnyPropertyType, &type, &format, &n, &after,
+  XGetWindowProperty(g_dpy, g_win, GUI_SEL, 0, 0x7FFFFFFF, True, AnyPropertyType, &type, &format, &n, &after,
                      &data);
   if (n == 0) {
     finish_paste(true);
@@ -564,7 +564,7 @@ int window_run(WindowHandler* handler, const WindowSpec& spec, std::string* erro
   TARGETS = XInternAtom(g_dpy, "TARGETS", False);
   INCR = XInternAtom(g_dpy, "INCR", False);
   TEXT_ATOM = XInternAtom(g_dpy, "TEXT", False);
-  BICHO_SEL = XInternAtom(g_dpy, "BICHO_SEL", False);
+  GUI_SEL = XInternAtom(g_dpy, "GUI_SEL", False);
   XSetWMProtocols(g_dpy, g_win, &WM_DELETE, 1);
 
   // Tamaño máximo de una propiedad de una sola vez (más grande va por INCR).
@@ -756,7 +756,7 @@ void clipboard_request() {
   g_paste_incr = false;
   g_paste_tried_string = false;
   g_paste_buf.clear();
-  XConvertSelection(g_dpy, CLIPBOARD, UTF8_STRING, BICHO_SEL, g_win, CurrentTime);
+  XConvertSelection(g_dpy, CLIPBOARD, UTF8_STRING, GUI_SEL, g_win, CurrentTime);
   XFlush(g_dpy);
 }
 

@@ -26,7 +26,7 @@ struct RichRun {
 struct RichText {
   std::string text;               // UTF-8
   std::vector<RichRun> runs;      // contiguos, cubren todo el texto
-  std::vector<std::string> links; // destino de cada link ("https://...", "bicho:...")
+  std::vector<std::string> links; // destino de cada link ("https://...", "app:...")
   int chars = 0;                  // cantidad de caracteres
 
   void clear() { text.clear(); runs.clear(); links.clear(); chars = 0; }
