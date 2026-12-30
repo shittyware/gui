@@ -204,5 +204,6 @@ On Linux the X11 headers are needed to build (not to run).
 
 ## Licenses
 
+- The library: MIT, see [LICENSE](LICENSE).
 - stb_truetype, stb_image and stb_image_write (public domain or MIT), in `third_party/stb`.
 - The demo's fonts, in `demo/fonts` with their licenses: Nunito and IBM Plex Mono (SIL Open Font License 1.1) and a subset of Material Symbols (Apache License 2.0).
