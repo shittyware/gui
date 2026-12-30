@@ -1,9 +1,9 @@
-// Window for Windows 98 and later: Win32 + GDI. Vista-and-later things (dark title bar, taskbar buttons)
-// are loaded by hand and do nothing on older Windows.
+// Window for Windows 95 and later: Win32 + GDI. Vista-and-later things (dark title bar, taskbar buttons)
+// are loaded by hand and do nothing on XP.
 //
 // 9x and NT: on NT the window is Unicode (W functions); on 9x it is ANSI (A functions), because there the W ones
 // exist but do nothing. The W functions are fetched by hand (api()), so the .exe does not import them. What
-// 98 lacks (the low-level mouse hook, GetModuleHandleEx) is fetched by hand too and skipped if missing.
+// Windows 95 lacks (TrackMouseEvent, monitors, SendInput) is also fetched by hand and skipped if missing.
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
@@ -14,11 +14,14 @@
 #include <string>
 
 #include "gui/popup.h"
-#include "gui/win_text.h"
 #include "gui/window.h"
+#include "gui/win_text.h"
 
 #ifndef WM_MOUSEWHEEL
 #define WM_MOUSEWHEEL 0x020A
+#endif
+#ifndef WM_MOUSEHWHEEL
+#define WM_MOUSEHWHEEL 0x020E  // Vista and later; older Windows never send it
 #endif
 
 namespace {
@@ -30,30 +33,44 @@ struct Api {
                                 LPVOID) = nullptr;
   LRESULT(WINAPI* def_proc_w)(HWND, UINT, WPARAM, LPARAM) = nullptr;
   BOOL(WINAPI* get_message_w)(LPMSG, HWND, UINT, UINT) = nullptr;
+  BOOL(WINAPI* peek_message_w)(LPMSG, HWND, UINT, UINT, UINT) = nullptr;
   LRESULT(WINAPI* dispatch_w)(const MSG*) = nullptr;
   LRESULT(WINAPI* send_message_w)(HWND, UINT, WPARAM, LPARAM) = nullptr;
   HHOOK(WINAPI* set_hook_w)(int, HOOKPROC, HINSTANCE, DWORD) = nullptr;
   HINSTANCE(WINAPI* shell_execute_w)(HWND, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, INT) = nullptr;
   LPITEMIDLIST(WINAPI* browse_folder_w)(LPBROWSEINFOW) = nullptr;
   BOOL(WINAPI* path_from_idlist_w)(LPCITEMIDLIST, LPWSTR) = nullptr;
-  bool unicode = false;  // NT: all the window W functions above are there
+  // Not in Windows 95.
+  BOOL(WINAPI* track_mouse)(LPTRACKMOUSEEVENT) = nullptr;
+  HMONITOR(WINAPI* monitor_from_window)(HWND, DWORD) = nullptr;
+  HMONITOR(WINAPI* monitor_from_rect)(LPCRECT, DWORD) = nullptr;
+  BOOL(WINAPI* monitor_info)(HMONITOR, LPMONITORINFO) = nullptr;
+  UINT(WINAPI* send_input)(UINT, LPINPUT, int) = nullptr;
+  bool unicode = false;  // NT: all the W functions above are there
 };
 
 const Api& api() {
   static const Api a = [] {
     Api r;
+    r.track_mouse = win_proc<decltype(r.track_mouse)>("user32.dll", "TrackMouseEvent");
+    r.monitor_from_window = win_proc<decltype(r.monitor_from_window)>("user32.dll", "MonitorFromWindow");
+    r.monitor_from_rect = win_proc<decltype(r.monitor_from_rect)>("user32.dll", "MonitorFromRect");
+    r.monitor_info = win_proc<decltype(r.monitor_info)>("user32.dll", "GetMonitorInfoA");
+    r.send_input = win_proc<decltype(r.send_input)>("user32.dll", "SendInput");
     if (win_is_nt()) {
       r.register_class_w = win_proc<decltype(r.register_class_w)>("user32.dll", "RegisterClassExW");
       r.create_window_w = win_proc<decltype(r.create_window_w)>("user32.dll", "CreateWindowExW");
       r.def_proc_w = win_proc<decltype(r.def_proc_w)>("user32.dll", "DefWindowProcW");
       r.get_message_w = win_proc<decltype(r.get_message_w)>("user32.dll", "GetMessageW");
       r.dispatch_w = win_proc<decltype(r.dispatch_w)>("user32.dll", "DispatchMessageW");
+      r.peek_message_w = win_proc<decltype(r.peek_message_w)>("user32.dll", "PeekMessageW");
       r.send_message_w = win_proc<decltype(r.send_message_w)>("user32.dll", "SendMessageW");
       r.set_hook_w = win_proc<decltype(r.set_hook_w)>("user32.dll", "SetWindowsHookExW");
       r.shell_execute_w = win_proc<decltype(r.shell_execute_w)>("shell32.dll", "ShellExecuteW");
       r.browse_folder_w = win_proc<decltype(r.browse_folder_w)>("shell32.dll", "SHBrowseForFolderW");
       r.path_from_idlist_w = win_proc<decltype(r.path_from_idlist_w)>("shell32.dll", "SHGetPathFromIDListW");
-      r.unicode = r.register_class_w && r.create_window_w && r.def_proc_w && r.get_message_w && r.dispatch_w;
+      r.unicode = r.register_class_w && r.create_window_w && r.def_proc_w && r.get_message_w && r.dispatch_w &&
+                  r.peek_message_w;
     }
     return r;
   }();
@@ -67,6 +84,7 @@ LRESULT def_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 int g_min_w = 0, g_min_h = 0;
 
 HWND g_hwnd = nullptr;
+bool g_idle = false;  // window_set_idle: do not sleep while the queue is empty
 WindowHandler* g_handler = nullptr;
 bool g_tracking_leave = false;
 HCURSOR g_cursor = nullptr;
@@ -76,7 +94,7 @@ bool g_dark = false;
 bool g_title_colors = false;
 DWORD g_title[3];  // COLORREF: background, text, border
 void apply_title_colors();
-// The thumbnail buttons on the taskbar (ITaskbarList3, Windows 7+).
+// Taskbar thumbnail buttons (ITaskbarList3, Windows 7+).
 std::vector<ThumbButton> g_thumbs;
 UINT g_taskbar_created = 0;  // the "TaskbarButtonCreated" message: only then can they be added
 bool g_taskbar_ready = false, g_thumbs_added = false;
@@ -100,35 +118,32 @@ const DWORD kStyle = WS_OVERLAPPEDWINDOW;
 const DWORD kExStyle = WS_EX_APPWINDOW;
 bool g_own_title = false;  // without the system title bar (Windows 10 and later)
 
-// GetVersionEx lies since Windows 8.1 when the .exe has no manifest: ask ntdll (which 9x does not have).
+// GetVersionEx lies since Windows 8.1 if the .exe has no manifest: ask ntdll instead.
 bool windows_10() {
   typedef LONG(WINAPI * GetVer)(OSVERSIONINFOW*);
-  GetVer get = win_proc<GetVer>("ntdll.dll", "RtlGetVersion");
+  HMODULE nt = GetModuleHandleA("ntdll.dll");
+  GetVer get = nt ? (GetVer)(void*)GetProcAddress(nt, "RtlGetVersion") : nullptr;
   OSVERSIONINFOW v{};
   v.dwOSVersionInfoSize = sizeof(v);
   return get && get(&v) == 0 && v.dwMajorVersion >= 10;
 }
 
-// Height of the top border (with Vista's padding): to resize the window, and what is left off screen when
-// maximized.
+// Height of the top border (with the Vista-and-later padding): to resize the window, and what sticks
+// out of the screen when maximized.
 int top_frame() { return GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(92 /* SM_CXPADDEDBORDER */); }
 
-// From inner w x h to the outer rectangle.
+// From the inner w x h to the outer rectangle.
 void outer_rect(RECT* r) {
   AdjustWindowRectEx(r, WS_OVERLAPPEDWINDOW, FALSE, WS_EX_APPWINDOW);
   if (g_own_title) r->top = 0;
 }
 
-// Whether that monitor's taskbar auto-hides against `edge` (only asked with our own title bar: Windows 10+).
+// Whether that monitor's taskbar auto-hides against `edge`.
 bool autohide_taskbar(HWND hwnd, UINT edge) {
-  typedef HMONITOR(WINAPI * FromWindow)(HWND, DWORD);
-  typedef BOOL(WINAPI * Info)(HMONITOR, LPMONITORINFO);
-  static const FromWindow from_window = win_proc<FromWindow>("user32.dll", "MonitorFromWindow");
-  static const Info info = win_proc<Info>("user32.dll", "GetMonitorInfoA");
-  if (!from_window || !info) return false;
   MONITORINFO mi{};
   mi.cbSize = sizeof(mi);
-  if (!info(from_window(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+  if (!api().monitor_info || !api().monitor_from_window) return false;
+  if (!api().monitor_info(api().monitor_from_window(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) return false;
   APPBARDATA ab{};
   ab.cbSize = sizeof(ab);
   ab.uEdge = edge;
@@ -138,11 +153,50 @@ bool autohide_taskbar(HWND hwnd, UINT edge) {
 
 const UINT WM_GUI_WAKE = WM_APP + 1;
 const UINT WM_GUI_HOTBTN = WM_APP + 2;  // from the mouse hook: wParam 1 = pressed, 0 = released
+const UINT WM_GUI_SOCKET = WM_APP + 3;  // WSAAsyncSelect: wParam = the socket
+const UINT WM_GUI_RESOLVE = WM_APP + 4; // WSAAsyncGetHostByName: wParam = the task, HIWORD(lParam) = error
+
+// Winsock, fetched by hand: gui.dll does not import it, so a program without network does not load it. The
+// socket numbers come from the program's Winsock (ws2_32 on 98 and later; wsock32 on 95 and Win32s), which is
+// loaded already: the same DLL is asked first.
+struct Wsa {
+  int(WINAPI* async_select)(UINT_PTR, HWND, UINT, LONG) = nullptr;
+  HANDLE(WINAPI* async_host)(HWND, UINT, const char*, char*, int) = nullptr;
+};
+const Wsa& wsa() {
+  static Wsa w = [] {
+    Wsa r;
+    HMODULE m = GetModuleHandleA("ws2_32.dll");
+    if (!m) m = GetModuleHandleA("wsock32.dll");
+    if (!m) m = LoadLibraryA("ws2_32.dll");
+    if (!m) m = LoadLibraryA("wsock32.dll");
+    if (m) {
+      r.async_select = (decltype(r.async_select))(void*)GetProcAddress(m, "WSAAsyncSelect");
+      r.async_host = (decltype(r.async_host))(void*)GetProcAddress(m, "WSAAsyncGetHostByName");
+    }
+    return r;
+  }();
+  return w;
+}
+// The hostent that WSAAsyncGetHostByName writes into our buffer (declared here to keep winsock.h out).
+struct HostEnt {
+  char* name;
+  char** aliases;
+  short addr_type, length;
+  char** addr_list;
+};
+struct Lookup {
+  HANDLE task;
+  int id;
+  char buf[1024];  // MAXGETHOSTSTRUCT
+};
+std::vector<Lookup*> g_lookups;
+int g_next_lookup = 1;
 int g_hot_button = 0;
 HHOOK g_mouse_hook = nullptr;
-// The hook runs on its own thread, with its own queue: Windows hands it every mouse move of the whole system
-// and waits for the answer. On the window thread, while painting, the PC's mouse got stuck.
-RECT g_paint{};  // what the current WM_PAINT asks to repaint
+// The hook runs on its own thread, with its own queue: Windows passes it every mouse move of the whole
+// system and waits for the answer. On the window thread, while drawing, the PC's mouse stuttered.
+RECT g_paint{};  // what the current WM_PAINT asks to redraw
 HANDLE g_hook_thread = nullptr;
 DWORD g_hook_tid = 0;
 void stop_hook_thread();
@@ -197,7 +251,7 @@ WinEvent mouse_event(WinEvent::Type t, LPARAM lp) {
   return e;
 }
 
-// The same for non-client messages, which come in screen coordinates.
+// Same for non-client messages, which come in screen coordinates.
 WinEvent nc_mouse_event(HWND hwnd, WinEvent::Type t, LPARAM lp) {
   POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
   ScreenToClient(hwnd, &pt);
@@ -212,21 +266,21 @@ WinEvent nc_mouse_event(HWND hwnd, WinEvent::Type t, LPARAM lp) {
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (g_taskbar_created && msg == g_taskbar_created) {
     g_taskbar_ready = true;
-    g_thumbs_added = false;  // Explorer restarted: they must be added again
+    g_thumbs_added = false;  // Explorer restarted: they have to be added again
     apply_thumbs();
     return 0;
   }
   switch (msg) {
     case WM_SETCURSOR:
       if (LOWORD(lp) == HTCLIENT) {
-        SetCursor(g_cursor ? g_cursor : LoadCursorA(nullptr, MAKEINTRESOURCEA(32512) /* IDC_ARROW */));
+        SetCursor(g_cursor ? g_cursor : LoadCursor(nullptr, IDC_ARROW));
         return TRUE;
       }
       break;
 
     case WM_NCCALCSIZE: {
       if (!g_own_title || !wp) break;
-      // The side and bottom borders stay (with them, the shadow, resizing and snapping to the sides);
+      // The side and bottom borders stay (and with them the shadow, resizing and snapping);
       // the title bar becomes part of the inside.
       RECT& r = reinterpret_cast<NCCALCSIZE_PARAMS*>(lp)->rgrc[0];
       LONG top = r.top;
@@ -235,7 +289,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       r.top = top;
       if (IsZoomed(hwnd)) {
         r.top += top_frame();  // maximized, Windows puts it one border beyond the screen
-        // With an auto-hiding taskbar, leave it 2 px, or it never shows up again.
+        // With an auto-hiding taskbar we must leave it 2 px, or it never shows up again.
         if (autohide_taskbar(hwnd, ABE_TOP)) r.top += 2;
         if (autohide_taskbar(hwnd, ABE_BOTTOM)) r.bottom -= 2;
         if (autohide_taskbar(hwnd, ABE_LEFT)) r.left += 2;
@@ -251,7 +305,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
       ScreenToClient(hwnd, &pt);
       WindowHit hit = g_handler ? g_handler->on_hit(pt.x, pt.y) : HIT_CLIENT;
-      // The very top resizes; over clickable things, only the first couple of pixels.
+      // At the very top it resizes; over clickable things, only the first couple of pixels.
       if (!IsZoomed(hwnd) && pt.y < (hit == HIT_TITLE ? top_frame() - 2 : 2)) return HTTOP;
       return hit == HIT_TITLE ? HTCAPTION : hit == HIT_MAXIMIZE ? HTMAXBUTTON : HTCLIENT;
     }
@@ -301,7 +355,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         BITMAPINFO bi{};
         bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
         // Only the rows that were asked for, sent as a bitmap of their own: on a 16- or 256-color 98 the driver
-        // converts every pixel it gets, and most repaints are small (the spinning CD, a streaming answer).
+        // converts every pixel it gets, and a streaming answer repaints a few lines.
         int top = std::max(0, (int)ps.rcPaint.top), bottom = std::min(cv.height(), (int)ps.rcPaint.bottom);
         int left = std::max(0, (int)ps.rcPaint.left), right = std::min(cv.width(), (int)ps.rcPaint.right);
         if (bottom <= top || right <= left) top = left = 0, bottom = cv.height(), right = cv.width();
@@ -319,18 +373,18 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
 
     case WM_MOUSEMOVE:
-      if (!g_tracking_leave) {
+      if (!g_tracking_leave && api().track_mouse) {  // Windows 95 lacks it: MouseLeave never arrives there
         TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, hwnd, 0};
-        TrackMouseEvent(&t);
+        api().track_mouse(&t);
         g_tracking_leave = true;
       }
       send(mouse_event(WinEvent::MouseMove, lp));
       return 0;
 
     case WM_NCMOUSEMOVE:
-      if (g_own_title && wp == HTMAXBUTTON) {
+      if (g_own_title && wp == HTMAXBUTTON && api().track_mouse) {
         TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE | TME_NONCLIENT, hwnd, 0};
-        TrackMouseEvent(&t);
+        api().track_mouse(&t);
         g_tracking_leave = false;
         send(nc_mouse_event(hwnd, WinEvent::MouseMove, lp));
         return 0;
@@ -360,14 +414,17 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
 
-    case WM_MOUSEWHEEL: {
-      POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};  // in screen coordinates
+    case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL: {
+      POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};  // comes in screen coordinates
       ScreenToClient(hwnd, &pt);
       WinEvent e;
       e.type = WinEvent::Wheel;
       e.x = pt.x;
       e.y = pt.y;
-      e.wheel = (short)HIWORD(wp) / 120.0f;
+      float notches = (short)HIWORD(wp) / 120.0f;
+      if (msg == WM_MOUSEHWHEEL) e.wheel_x = notches;
+      else e.wheel = notches;
       e.mods = current_mods();
       send(e);
       return 0;
@@ -439,6 +496,41 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       WinEvent e;
       e.type = WinEvent::Wake;
       send(e);
+      return 0;
+    }
+
+    case WM_GUI_SOCKET: {
+      // One Io event checks every socket, so the others waiting are dropped. On 9x Winsock posts a new
+      // notice after each partial recv: while an answer streams in they pile up, and WM_PAINT and WM_TIMER
+      // (handed out only when the queue is empty) stopped for minutes.
+      MSG more;
+      while (PeekMessageA(&more, hwnd, WM_GUI_SOCKET, WM_GUI_SOCKET, PM_REMOVE)) {
+      }
+      WinEvent e;
+      e.type = WinEvent::Io;
+      send(e);
+      return 0;
+    }
+
+    case WM_GUI_RESOLVE: {
+      for (size_t i = 0; i < g_lookups.size(); ++i) {
+        Lookup* l = g_lookups[i];
+        if (l->task != (HANDLE)wp) continue;
+        g_lookups.erase(g_lookups.begin() + (long)i);
+        WinEvent e;
+        e.type = WinEvent::Resolved;
+        e.button = l->id;
+        const HostEnt* h = (const HostEnt*)l->buf;
+        if (HIWORD(lp) == 0 && h->length == 4 && h->addr_list && h->addr_list[0]) {
+          const unsigned char* a = (const unsigned char*)h->addr_list[0];
+          char ip[16];
+          wsprintfA(ip, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+          e.text = ip;
+        }
+        delete l;
+        send(e);
+        break;
+      }
       return 0;
     }
 
@@ -550,7 +642,16 @@ int window_run(WindowHandler* handler, const WindowSpec& spec, std::string* erro
   // Where it was last time, if it still fits on some monitor (otherwise, centered).
   const WindowPlace& p = spec.place;
   RECT pr{p.x, p.y, p.x + p.w, p.y + p.h};
-  if (p.w > 0 && p.h > 0 && MonitorFromRect(&pr, MONITOR_DEFAULTTONULL)) {
+  bool fits = false;
+  if (p.w > 0 && p.h > 0) {
+    if (a.monitor_from_rect) {
+      fits = a.monitor_from_rect(&pr, MONITOR_DEFAULTTONULL) != nullptr;
+    } else {  // Windows 95: a single monitor
+      RECT screen{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)}, both;
+      fits = IntersectRect(&both, &pr, &screen) != 0;
+    }
+  }
+  if (fits) {
     WINDOWPLACEMENT wp{};
     wp.length = sizeof(wp);
     // Minimized: when restored it goes back to how it was (maximized or not).
@@ -563,10 +664,24 @@ int window_run(WindowHandler* handler, const WindowSpec& spec, std::string* erro
   }
   UpdateWindow(g_hwnd);
 
+  // Sleeps in GetMessage, unless window_set_idle is on: then, whenever the queue is empty, an Idle event.
+  // PeekMessage only returns WM_PAINT when nothing else is waiting, so input and painting still come first.
   MSG msg{};
   for (;;) {
-    BOOL got = a.unicode ? a.get_message_w(&msg, nullptr, 0, 0) : GetMessageA(&msg, nullptr, 0, 0);
-    if (got <= 0) break;
+    if (g_idle && g_hwnd) {
+      BOOL got = a.unicode ? a.peek_message_w(&msg, nullptr, 0, 0, PM_REMOVE)
+                           : PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE);
+      if (!got) {
+        WinEvent e;
+        e.type = WinEvent::Idle;
+        send(e);
+        continue;
+      }
+      if (msg.message == WM_QUIT) break;
+    } else {
+      BOOL got = a.unicode ? a.get_message_w(&msg, nullptr, 0, 0) : GetMessageA(&msg, nullptr, 0, 0);
+      if (got <= 0) break;
+    }
     TranslateMessage(&msg);
     if (a.unicode) a.dispatch_w(&msg);
     else DispatchMessageA(&msg);
@@ -577,8 +692,36 @@ int window_run(WindowHandler* handler, const WindowSpec& spec, std::string* erro
 
 WindowPlace window_place() { return g_hwnd ? read_place(g_hwnd) : g_place; }
 
+void window_watch_socket(uintptr_t sock, bool write) {
+  // FD_READ | FD_CLOSE | FD_CONNECT, plus FD_WRITE. Asking again replaces the previous set; if the socket can
+  // already write, Windows posts FD_WRITE right away.
+  if (g_hwnd && wsa().async_select)
+    wsa().async_select(sock, g_hwnd, WM_GUI_SOCKET, 0x01 | 0x20 | 0x10 | (write ? 0x02 : 0));
+}
+
+void window_unwatch_socket(uintptr_t sock) {
+  if (g_hwnd && wsa().async_select) wsa().async_select(sock, g_hwnd, 0, 0);
+}
+
+int window_resolve(const std::string& host) {
+  if (!g_hwnd || !wsa().async_host) return 0;
+  Lookup* l = new Lookup();
+  l->id = g_next_lookup++;
+  l->task = wsa().async_host(g_hwnd, WM_GUI_RESOLVE, host.c_str(), l->buf, (int)sizeof l->buf);
+  if (!l->task) {
+    delete l;
+    return 0;
+  }
+  g_lookups.push_back(l);
+  return l->id;
+}
+
 void window_invalidate() {
   if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
+void window_paint_now() {
+  if (g_hwnd) UpdateWindow(g_hwnd);  // sends WM_PAINT straight away, only if part of the window is invalid
 }
 
 void window_invalidate_rect(int x, int y, int w, int h) {
@@ -612,10 +755,12 @@ void window_toggle_maximize() {
 void window_set_dark(bool dark) {
   g_dark = dark;
   if (!g_hwnd) return;
-  // DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE). dwmapi.dll does not exist on XP or 98: loaded by
-  // hand so the .exe does not depend on it. Attribute 20 since Windows 10 20H1, 19 before.
+  // DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE). dwmapi.dll does not exist on XP: it is loaded
+  // by hand so the .exe does not depend on it. Attribute 20 since Windows 10 20H1, 19 before.
   typedef HRESULT(WINAPI * SetAttr)(HWND, DWORD, LPCVOID, DWORD);
-  static const SetAttr set = win_proc<SetAttr>("dwmapi.dll", "DwmSetWindowAttribute");
+  static HMODULE dwm = LoadLibraryA("dwmapi.dll");
+  if (!dwm) return;
+  SetAttr set = (SetAttr)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute");
   if (!set) return;
   BOOL on = dark ? TRUE : FALSE;
   if (FAILED(set(g_hwnd, 20, &on, sizeof(on)))) set(g_hwnd, 19, &on, sizeof(on));
@@ -633,9 +778,11 @@ namespace {
 void apply_title_colors() {
   if (!g_hwnd) return;
   // DWMWA_CAPTION_COLOR (35), DWMWA_TEXT_COLOR (36), DWMWA_BORDER_COLOR (34): Windows 11 and later.
-  // Before that the call fails and nothing happens. dwmapi.dll is loaded by hand.
+  // Before that the call fails and nothing happens. dwmapi.dll is loaded by hand (not on XP).
   typedef HRESULT(WINAPI * SetAttr)(HWND, DWORD, LPCVOID, DWORD);
-  static const SetAttr set = win_proc<SetAttr>("dwmapi.dll", "DwmSetWindowAttribute");
+  static HMODULE dwm = LoadLibraryA("dwmapi.dll");
+  if (!dwm) return;
+  SetAttr set = (SetAttr)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute");
   if (!set) return;
   set(g_hwnd, 35, &g_title[0], sizeof(DWORD));
   set(g_hwnd, 36, &g_title[1], sizeof(DWORD));
@@ -653,7 +800,7 @@ void window_set_title_colors(uint32_t bg, uint32_t text, uint32_t border) {
 
 namespace {
 
-// RGBA -> 32-bit HICON (with alpha). nullptr if it failed.
+// RGBA -> 32-bit HICON (with alpha). nullptr on failure.
 HICON make_icon(const Image& im) {
   if (im.empty()) return nullptr;
   BITMAPV5HEADER bh{};
@@ -688,7 +835,7 @@ HICON make_icon(const Image& im) {
   return icon;
 }
 
-// ITaskbarList3 comes from COM. ole32 is loaded by hand, like dwmapi: so the .exe does not add imports.
+// ITaskbarList3 comes from COM. ole32 is loaded by hand, like dwmapi: so the .exe adds no imports.
 ITaskbarList3* taskbar() {
   static ITaskbarList3* tb = nullptr;
   static bool tried = false;
@@ -696,14 +843,16 @@ ITaskbarList3* taskbar() {
   tried = true;
   typedef HRESULT(WINAPI * CoInit)(LPVOID);
   typedef HRESULT(WINAPI * CoCreate)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*);
-  CoInit init = win_proc<CoInit>("ole32.dll", "CoInitialize");
-  CoCreate create = win_proc<CoCreate>("ole32.dll", "CoCreateInstance");
+  HMODULE ole = LoadLibraryA("ole32.dll");
+  if (!ole) return nullptr;
+  CoInit init = (CoInit)(void*)GetProcAddress(ole, "CoInitialize");
+  CoCreate create = (CoCreate)(void*)GetProcAddress(ole, "CoCreateInstance");
   if (!init || !create) return nullptr;
   init(nullptr);
   static const GUID kClsid = {0x56FDF344, 0xFD6D, 0x11D0, {0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90}};
   static const GUID kIid = {0xEA1AFB91, 0x9E28, 0x4B86, {0x90, 0xE9, 0x9E, 0x9F, 0x8A, 0x5E, 0xEF, 0xAF}};
   void* p = nullptr;
-  if (FAILED(create(kClsid, nullptr, CLSCTX_INPROC_SERVER, kIid, &p)) || !p) return nullptr;  // 98, XP, Vista
+  if (FAILED(create(kClsid, nullptr, CLSCTX_INPROC_SERVER, kIid, &p)) || !p) return nullptr;  // XP, Vista
   tb = (ITaskbarList3*)p;
   if (FAILED(tb->HrInit())) {
     tb->Release();
@@ -716,7 +865,7 @@ void apply_thumbs() {
   if (!g_hwnd || !g_taskbar_ready || g_thumbs.empty()) return;
   ITaskbarList3* tb = taskbar();
   if (!tb) return;
-  size_t n = g_thumbs.size() > 7 ? 7 : g_thumbs.size();  // Windows takes up to 7
+  size_t n = g_thumbs.size() > 7 ? 7 : g_thumbs.size();  // Windows accepts up to 7
   THUMBBUTTON b[7] = {};
   for (size_t i = 0; i < n; ++i) {
     b[i].dwMask = (THUMBBUTTONMASK)(THB_ICON | THB_TOOLTIP | THB_FLAGS);
@@ -783,11 +932,11 @@ void replay_click(int b) {
       in[i].mi.mouseData = b == 8 ? XBUTTON1 : XBUTTON2;
     }
   }
-  SendInput(2, in, sizeof(INPUT));
+  if (api().send_input) api().send_input(2, in, sizeof(INPUT));
 }
 
 DWORD WINAPI hook_thread(LPVOID) {
-  // The module mouse_hook lives in (gui.dll): the base of the memory it was loaded at (GetModuleHandleEx is XP+).
+  // The module mouse_hook lives in (gui.dll): the base of the memory it was loaded at. GetModuleHandleEx is XP+.
   MEMORY_BASIC_INFORMATION mbi{};
   VirtualQuery((LPCVOID)(void*)&mouse_hook, &mbi, sizeof(mbi));
   HMODULE mod = (HMODULE)mbi.AllocationBase;
@@ -826,13 +975,15 @@ void window_set_hot_button(int button) {
 }
 
 void window_set_cursor(MouseCursor c) {
-  // A, by number: works on 9x and NT (32513 IDC_IBEAM, 32649 IDC_HAND, 32512 IDC_ARROW).
-  HCURSOR h = LoadCursorA(nullptr, MAKEINTRESOURCEA(c == CURSOR_IBEAM ? 32513 : c == CURSOR_HAND ? 32649 : 32512));
+  LPCTSTR id = c == CURSOR_IBEAM ? IDC_IBEAM : c == CURSOR_HAND ? IDC_HAND : c == CURSOR_SIZE_WE ? IDC_SIZEWE : IDC_ARROW;
+  HCURSOR h = LoadCursor(nullptr, id);
   if (h != g_cursor) {
     g_cursor = h;
     SetCursor(h);
   }
 }
+
+void window_set_idle(bool on) { g_idle = on; }
 
 void window_set_timer(int ms) {
   if (!g_hwnd) return;
@@ -924,7 +1075,6 @@ static int CALLBACK pick_folder_init_w(HWND h, UINT msg, LPARAM, LPARAM data) {
   if (msg == BFFM_INITIALIZED && data) api().send_message_w(h, BFFM_SETSELECTIONW, TRUE, data);
   return 0;
 }
-
 static int CALLBACK pick_folder_init_a(HWND h, UINT msg, LPARAM, LPARAM data) {
   if (msg == BFFM_INITIALIZED && data) SendMessageA(h, BFFM_SETSELECTIONA, TRUE, data);
   return 0;
@@ -935,9 +1085,16 @@ bool window_pick_folder(const std::string& title, const std::string& start, std:
   std::string s8 = start;
   while (s8.size() > 3 && (s8.back() == '\\' || s8.back() == '/')) s8.pop_back();
   bool ok = false;
+  // The memory SHBrowseForFolder returns is freed with the shell's IMalloc (works on 95 without OLE).
+  IMalloc* shell_malloc = nullptr;
+  SHGetMalloc(&shell_malloc);
   if (a.unicode && a.browse_folder_w && a.path_from_idlist_w && a.send_message_w) {
     // The new dialog ("new folder" button, resizable) needs OLE on this thread; otherwise, the old one.
-    HRESULT ole = OleInitialize(nullptr);
+    typedef HRESULT(WINAPI * OleInit)(LPVOID);
+    typedef void(WINAPI * OleUninit)();
+    OleInit ole_init = win_proc<OleInit>("ole32.dll", "OleInitialize");
+    OleUninit ole_uninit = win_proc<OleUninit>("ole32.dll", "OleUninitialize");
+    HRESULT ole = ole_init ? ole_init(nullptr) : E_FAIL;
     std::wstring t = widen(title), s = widen(s8);
     BROWSEINFOW bi = {};
     bi.hwndOwner = g_hwnd;
@@ -952,9 +1109,9 @@ bool window_pick_folder(const std::string& title, const std::string& start, std:
         *out = narrow(path, wcslen(path));
         ok = true;
       }
-      CoTaskMemFree(pidl);
+      if (shell_malloc) shell_malloc->Free(pidl);
     }
-    if (SUCCEEDED(ole)) OleUninitialize();
+    if (SUCCEEDED(ole) && ole_uninit) ole_uninit();
   } else {
     std::string t = to_ansi(title), s = to_ansi(s8);
     BROWSEINFOA bi = {};
@@ -970,8 +1127,9 @@ bool window_pick_folder(const std::string& title, const std::string& start, std:
         *out = from_ansi(path, strlen(path));
         ok = true;
       }
-      CoTaskMemFree(pidl);
+      if (shell_malloc) shell_malloc->Free(pidl);
     }
   }
+  if (shell_malloc) shell_malloc->Release();
   return ok;
 }

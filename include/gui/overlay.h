@@ -1,20 +1,20 @@
 #pragma once
 #include "gui/canvas.h"
 
-// Una imagen pegada arriba de todo en el escritorio (las letras del tema, por ejemplo): con transparencia
-// por píxel, no toma el foco, no aparece en la barra de tareas y los clics pasan a lo de abajo. Va en el
-// mismo hilo que window_run. Solo Windows (XP en adelante); en Linux overlay_show devuelve false.
+// An image stuck on top of everything on the desktop (song lyrics, for example): per-pixel
+// transparency, never takes focus, not in the taskbar, and clicks go through to what is below. Runs on
+// the same thread as window_run. Windows only (2000 and later); on Linux overlay_show returns false.
 
-// Muestra `img` (RGBA, alfa sin premultiplicar) con la esquina de arriba a la izquierda en (x, y) de la
-// pantalla. Si ya está a la vista, la cambia (y la mueve).
+// Shows `img` (RGBA, straight alpha) with its top-left corner at screen (x, y). If it is already
+// visible, it is replaced (and moved).
 bool overlay_show(const Image& img, int x, int y);
 void overlay_hide();
 bool overlay_visible();
 
-// El área de trabajo del monitor principal (la pantalla sin la barra de tareas). En Linux, la pantalla
-// entera si hay una ventana abierta; si no, 1920 x 1080.
+// Work area of the primary monitor (the screen minus the taskbar). On Linux, the whole screen if a
+// window is open; otherwise 1920 x 1080.
 Rect screen_work_area();
 
-// Lo mismo dibujado sobre negro y sobre blanco da el color y la transparencia de cada píxel: así se
-// arma la imagen del overlay con lo que ya dibuja Canvas (que no tiene alfa). Mismo tamaño las dos.
+// The same thing drawn on black and on white gives each pixel's color and transparency: that is how the
+// overlay image is built from what Canvas draws (Canvas has no alpha). Both must be the same size.
 Image image_from_black_white(const Canvas& on_black, const Canvas& on_white);

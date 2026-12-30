@@ -1,7 +1,7 @@
 #pragma once
-// Campo de texto editable (una o varias líneas), dibujado por nosotros.
-// Usa el mismo motor que la conversación (rich_text), así el caret, la selección y el
-// corte de línea se comportan igual en todos lados.
+// Editable text field (one or more lines), drawn by us.
+// Uses the same engine as conversations (rich_text), so caret, selection and line
+// breaking behave the same everywhere.
 #include <string>
 #include <vector>
 
@@ -10,52 +10,59 @@
 
 enum class EditAction {
   None,
-  Changed,      // cambió el texto
-  Moved,        // solo se movió el caret o la selección
-  Submit,       // Enter (en el prompt: mandar el pedido)
+  Changed,      // the text changed
+  Moved,        // only the caret or the selection moved
+  Submit,       // Enter (in the prompt: send the request)
   Cancel,       // Esc
-  Copy,         // el que llama pone selected_text() en el portapapeles
-  Cut,          // ídem, y el texto ya se borró
-  PasteRequest, // el que llama pide el portapapeles y después llama a paste()
-  HistoryPrev,  // flecha arriba en la primera línea (historial del prompt)
-  HistoryNext,  // flecha abajo en la última línea
+  Copy,         // the caller puts selected_text() on the clipboard
+  Cut,          // same, and the text is already deleted
+  PasteRequest, // the caller requests the clipboard and then calls paste()
+  HistoryPrev,  // up arrow on the first line (prompt history)
+  HistoryNext,  // down arrow on the last line
 };
 
 class TextEdit {
  public:
   TextStyle style;
   InkRole role = InkRole::Text;
-  bool wrap = true;        // false: una línea con scroll horizontal; Enter manda
-  bool multiline = true;   // Shift+Enter inserta un salto de línea
-  int max_lines = 6;       // con wrap: crece hasta acá y después hace scroll
+  bool wrap = true;        // false: one line with horizontal scroll; Enter submits
+  bool multiline = true;   // Shift+Enter inserts a line break
+  int max_lines = 6;       // with wrap: grows up to this and then scrolls
   std::string placeholder;
-  std::string ghost;       // en gris después del texto, con el foco (una sugerencia: la acepta quien la usa)
+  std::string ghost;       // in gray after the text, while focused (a suggestion: whoever uses it accepts it)
 
-  void set_text(const std::string& utf8);  // borra el historial de deshacer
+  // Shows a dot per character (a password, a key). Copy and cut give nothing. Call relayout_now() after
+  // changing it.
+  bool masked = false;
+  void relayout_now() { relayout(); }
+
+  void set_text(const std::string& utf8);  // clears the undo history
   const std::string& text() const { return text_; }
   bool empty() const { return text_.empty(); }
 
-  // Ancho disponible: hay que llamarla antes de dibujar o de mandar eventos de mouse.
+  // Available width: call it before drawing or sending mouse events.
   void set_width(float w);
   float width() const { return width_; }
-  // Alto visible (entre 1 y max_lines líneas).
+  // Visible height (between 1 and max_lines lines).
   float height() const;
 
   void draw(Canvas& cv, float x, float y, const Theme& th, bool focused, bool caret_on) const;
 
-  // Entrada. Las coordenadas del mouse son relativas al (x, y) con que se dibujó.
+  // Input. Mouse coordinates are relative to the (x, y) it was drawn at.
   EditAction key(int key, int mods);
   EditAction input_char(uint32_t cp);
   EditAction paste(const std::string& utf8);
   void mouse_down(float lx, float ly, int clicks, bool shift);
   void mouse_drag(float lx, float ly);
   void select_all();
+  // Selects characters (code points) [from, to): the caret ends at `to`.
+  void select_range(int from, int to);
 
   bool has_selection() const { return caret_ != anchor_; }
   std::string selected_text() const;
   int caret() const { return caret_; }
   bool caret_at_end() const { return caret_ == lay_.chars(); }
-  // Línea del caret / cantidad de líneas (para el historial del prompt).
+  // Caret line / line count (for the prompt history).
   int caret_line() const;
   int line_count() const { return (int)lay_.lines.size(); }
 
@@ -65,22 +72,22 @@ class TextEdit {
   void move_to(int pos, bool extend);
   void ensure_visible();
   void push_undo(int kind);
-  int line_move(int dir);  // posición una línea arriba/abajo, con la x "preferida"
+  int line_move(int dir);  // position one line up/down, keeping the "preferred" x
 
   std::string text_;
   RichText rich_;
   RichLayout lay_;
   float width_ = 100;
   int caret_ = 0, anchor_ = 0;
-  float pref_x_ = -1;           // x a mantener al subir/bajar
+  float pref_x_ = -1;           // x to keep when moving up/down
   float scroll_x_ = 0, scroll_y_ = 0;
-  int drag_mode_ = 0;           // 1 = letras, 2 = palabras, 3 = líneas
-  int drag_a_ = 0, drag_b_ = 0; // palabra/línea donde empezó el arrastre
+  int drag_mode_ = 0;           // 1 = letters, 2 = words, 3 = lines
+  int drag_a_ = 0, drag_b_ = 0; // word/line where the drag started
 
   struct Snapshot {
     std::string text;
     int caret, anchor;
   };
   std::vector<Snapshot> undo_, redo_;
-  int last_kind_ = 0;  // para agrupar: 1 = escribir letras, 2 = borrar, 0 = otro
+  int last_kind_ = 0;  // for grouping: 1 = typing letters, 2 = deleting, 0 = other
 };

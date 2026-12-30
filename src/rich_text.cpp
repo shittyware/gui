@@ -65,7 +65,7 @@ RichLayout layout_rich(const RichText& t, const TextStyle& base, float max_w, fl
   L.byte.resize(n + 1);
   std::vector<int> run_of(n);
 
-  // 1. Medir cada carácter. El kerning con el siguiente se suma al avance de este.
+  // 1. Measure each character. Kerning with the next one is added to this one's advance.
   {
     size_t bi = 0;
     int ri = 0;
@@ -104,17 +104,17 @@ RichLayout layout_rich(const RichText& t, const TextStyle& base, float max_w, fl
 
   auto is_space = [&](int i) { return L.cps[i] == ' ' || L.cps[i] == '\t'; };
 
-  // 2. Cortar en líneas.
+  // 2. Break into lines.
   std::vector<std::pair<int, int>> ranges;
   int first = 0;
   while (true) {
     if (first >= n) {
-      // Texto vacío, o terminado en '\n': queda una línea vacía para el caret.
+      // Empty text, or text ending in '\n': an empty line is left for the caret.
       if (ranges.empty() || L.cps[n - 1] == '\n') ranges.push_back({n, n});
       break;
     }
     float x = first == 0 ? indent : 0;
-    int brk = -1;  // corte posible: el primer carácter después de una tira de espacios
+    int brk = -1;  // possible break: the first character after a run of spaces
     int i = first;
     int end = n;
     for (; i < n; ++i) {
@@ -124,7 +124,7 @@ RichLayout layout_rich(const RichText& t, const TextStyle& base, float max_w, fl
         break;
       }
       if (is_space(i)) {
-        x += L.adv[i];  // los espacios cuelgan: nunca fuerzan un corte
+        x += L.adv[i];  // spaces hang: they never force a break
         continue;
       }
       if (i > first && is_space(i - 1)) brk = i;
@@ -140,7 +140,7 @@ RichLayout layout_rich(const RichText& t, const TextStyle& base, float max_w, fl
     if (first >= n && L.cps[n - 1] != '\n') break;
   }
 
-  // 3. Posiciones y métricas de cada línea.
+  // 3. Positions and metrics of each line.
   float top = 0;
   for (auto [a, b] : ranges) {
     RichLayout::Line ln;
@@ -173,8 +173,8 @@ RichLayout layout_rich(const RichText& t, const TextStyle& base, float max_w, fl
   return L;
 }
 
-// Rango de posiciones de caret válidas en una línea: [first, end]. En una línea cortada por
-// ancho, la posición `last` pertenece al principio de la siguiente; antes de un '\n' termina ahí.
+// Range of valid caret positions in a line: [first, end]. In a line broken by
+// width, position `last` belongs to the start of the next one; before a '\n' it ends there.
 static int caret_end(const RichLayout& L, int li) {
   const RichLayout::Line& ln = L.lines[li];
   if (li + 1 == (int)L.lines.size()) return ln.last;
@@ -230,7 +230,7 @@ std::vector<Rect> RichLayout::selection_rects(int a, int b, float ox, float oy) 
     int s = std::max(a, ln.first), e = std::min(b, ln.last);
     float x0 = x[s];
     float x1 = x[e - 1] + adv[e - 1];
-    if (cps[e - 1] == '\n') x1 += 5;  // el salto de línea seleccionado se ve como un espacio
+    if (cps[e - 1] == '\n') x1 += 5;  // a selected line break shows as a space
     int rx0 = (int)std::floor(ox + x0), rx1 = (int)std::ceil(ox + x1);
     int ry0 = (int)std::round(oy + ln.top), ry1 = (int)std::round(oy + ln.top + ln.height);
     out.push_back(Rect{rx0, ry0, std::max(1, rx1 - rx0), ry1 - ry0});
@@ -245,7 +245,7 @@ std::string RichLayout::slice(const std::string& text, int a, int b) const {
   return text.substr(byte[a], byte[b] - byte[a]);
 }
 
-// --- Dibujo --------------------------------------------------------------------
+// --- Drawing --------------------------------------------------------------------
 
 void draw_rich(Canvas& cv, const RichText& t, const RichLayout& L, float ox, float oy, const RichDraw& d) {
   const Theme& th = *d.theme;
@@ -258,7 +258,7 @@ void draw_rich(Canvas& cv, const RichText& t, const RichLayout& L, float ox, flo
     if (oy + ln.top > clip.bottom()) break;
     if (oy + ln.top + ln.height < clip.y) continue;
     int by = (int)std::lround(oy + ln.baseline);
-    // Subrayado de links: un tramo continuo por línea y por link.
+    // Link underline: one continuous segment per line and per link.
     int ul_link = -1;
     float ul_x0 = 0, ul_x1 = 0;
     auto flush_ul = [&]() {
@@ -298,7 +298,7 @@ void draw_rich(Canvas& cv, const RichText& t, const RichLayout& L, float ox, flo
   }
 }
 
-// --- Palabras --------------------------------------------------------------------
+// --- Words -----------------------------------------------------------------------
 
 bool is_word_char(uint32_t cp) {
   if (cp < 0x80) return (cp >= '0' && cp <= '9') || (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || cp == '_';
@@ -311,7 +311,7 @@ bool is_word_char(uint32_t cp) {
 }
 
 namespace {
-// Clase de carácter: 0 espacio, 1 palabra, 2 puntuación, 3 salto de línea.
+// Character class: 0 space, 1 word, 2 punctuation, 3 line break.
 int cls(uint32_t cp) {
   if (cp == '\n') return 3;
   if (cp == ' ' || cp == '\t') return 0;
@@ -359,5 +359,5 @@ void para_range(const RichLayout& L, int i, int& a, int& b) {
   while (a > 0 && L.cps[a - 1] != '\n') --a;
   b = std::min(i, n);
   while (b < n && L.cps[b] != '\n') ++b;
-  if (b < n) ++b;  // incluye el salto
+  if (b < n) ++b;  // includes the break
 }

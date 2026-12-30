@@ -4,36 +4,36 @@
 #include <unordered_map>
 #include <vector>
 
-// Glifo ya rasterizado, en coordenadas relativas al punto de la línea base.
+// Rasterized glyph, in coordinates relative to the baseline origin.
 struct Glyph {
   int x0 = 0, y0 = 0, w = 0, h = 0;
   std::vector<uint8_t> bmp;
 };
 
-// Una fuente TrueType (un archivo, un peso) dibujada con stb_truetype.
-// Los tamaños son en píxeles de "em", como el font-size de CSS.
+// A TrueType font (one file, one weight) drawn with stb_truetype.
+// Sizes are in "em" pixels, like CSS font-size.
 class Font {
  public:
   Font();
   ~Font();
-  // Los bytes del .ttf tienen que seguir vivos mientras se use la fuente. `index`: la cara, en un .ttc.
+  // The .ttf bytes must stay alive while the font is in use. `index`: the face, in a .ttc.
   bool load(const unsigned char* ttf, int index = 0);
 
-  // Fuente a la que se recurre si esta no tiene un carácter.
+  // Font to fall back to when this one lacks a character.
   void set_fallback(Font* f) { fallback_ = f; }
 
-  float ascent(float px) const;   // positivo, hacia arriba
-  float descent(float px) const;  // positivo, hacia abajo
+  float ascent(float px) const;   // positive, upwards
+  float descent(float px) const;  // positive, downwards
   bool has(uint32_t cp) const;
 
-  // Avance horizontal y ajuste de kerning entre dos caracteres.
+  // Horizontal advance and kerning adjustment between two characters.
   float advance(uint32_t cp, float px) const;
   float kern(uint32_t a, uint32_t b, float px) const;
 
-  // Glifo de `cp` con desplazamiento subpíxel `subx` (0..3, en cuartos de píxel).
+  // Glyph for `cp` with subpixel offset `subx` (0..3, in quarter pixels).
   const Glyph& glyph(uint32_t cp, float px, int subx);
 
-  // La fuente que de verdad dibuja `cp`: esta, alguna de reserva o, si ninguna lo tiene, una del sistema.
+  // The font that actually draws `cp`: this one, a fallback, or, if none has it, a system font.
   Font* resolve(uint32_t cp);
 
  private:
@@ -42,11 +42,11 @@ class Font {
   Font* fallback_ = nullptr;
 };
 
-// Fuentes del sistema como último recurso (coreano, japonés, chino, símbolos): Windows las busca en su
-// lista de respaldo, Linux en sus carpetas de fuentes. Se cargan recién cuando aparece un carácter que
-// ninguna fuente del programa tiene. Apagado, el dibujo no depende de la máquina (para las pruebas).
+// System fonts as a last resort (Korean, Japanese, Chinese, symbols): Windows looks them up in its
+// fallback list, Linux in its font folders. They load only when a character shows up that no font of
+// the program has. When off, drawing does not depend on the machine (for tests).
 void font_system_fallback(bool on);
 Font* font_system_find(uint32_t cp);
 
-// Decodifica un carácter UTF-8 desde s[i] y avanza i. Bytes inválidos se devuelven como U+FFFD.
+// Decodes a UTF-8 character starting at s[i] and advances i. Invalid bytes come back as U+FFFD.
 uint32_t utf8_next(const char* s, size_t n, size_t& i);

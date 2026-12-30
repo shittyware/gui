@@ -1,4 +1,4 @@
-// Lo del overlay que no depende del sistema.
+// The parts of the overlay that do not depend on the system.
 #include <algorithm>
 
 #include "gui/overlay.h"
@@ -12,7 +12,7 @@ Image image_from_black_white(const Canvas& b, const Canvas& w) {
   const uint32_t* pb = b.pixels();
   const uint32_t* pw = w.pixels();
   for (size_t i = 0; i < (size_t)img.w * img.h; ++i) {
-    // Sobre negro queda color·a; sobre blanco, color·a + 255·(1 - a): la diferencia es 255·(1 - a).
+    // On black you get color·a; on white, color·a + 255·(1 - a): the difference is 255·(1 - a).
     int a = 0, c[3];
     for (int k = 0; k < 3; ++k) {
       int sh = 16 - 8 * k;

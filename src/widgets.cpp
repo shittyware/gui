@@ -65,7 +65,7 @@ float Gui::text(const TextStyle& s, float x, float top, std::string_view t, Colo
 }
 
 float Gui::tracked(const TextStyle& s, float x, float top, std::string_view t, float spacing, Color c) {
-  // Letra por letra (UTF-8 entero: "TENÉS"), en mayúsculas las ASCII.
+  // Letter by letter (full UTF-8: "TENÉS"), ASCII ones in uppercase.
   float tx = x;
   for (size_t i = 0; i < t.size();) {
     size_t start = i;
@@ -78,7 +78,7 @@ float Gui::tracked(const TextStyle& s, float x, float top, std::string_view t, f
 }
 
 void Gui::icon_centered(uint32_t cp, const TextStyle& s, const Rect& box, Color c, float op) {
-  // Los íconos son simétricos dentro de su em: centrar el dibujo da lo mismo que centrar la caja.
+  // Icons are symmetric inside their em: centering the drawing is the same as centering the box.
   const Glyph& g = s.font->glyph(cp, s.size, 0);
   if (g.bmp.empty()) return;
   int gx = box.x + (box.w - g.w + 1) / 2, gy = box.y + (box.h - g.h + 1) / 2;
@@ -108,9 +108,9 @@ float Gui::modes(const TextStyle& s, float x, float baseline, const std::vector<
     bool hot = hover == zone_base + (int)i && !dim;
     Color c = on ? th.accent : hot ? th.text : th.text2;
     draw_text(cv, s, cx, baseline, items[i], Ink{c, dim ? 0.4f : 1.0f, th.text_lut});
-    // Subrayado 4 px debajo de la línea base, de 1 px.
+    // 1 px underline, 4 px below the baseline.
     if (on) cv.fill_rect(Rect{(int)std::round(cx), (int)baseline + 4, (int)std::round(w[i]), 1}, th.accent);
-    // La zona: el alto de la línea más un poco, para que sea fácil de clickear.
+    // The zone: the line height plus a bit, so it is easy to click.
     if (!dim) button_zone(Rect{(int)std::floor(cx) - 2, (int)baseline - 13, (int)std::ceil(w[i]) + 4, 20}, zone_base + (int)i);
     cx += w[i];
     if (i + 1 < items.size()) {
@@ -132,7 +132,7 @@ float Gui::action(const TextStyle& label, const TextStyle& icons, float right, f
                   uint32_t lead, uint32_t trail, int zone, const Color* color) {
   bool hot = zone != 0 && hover == zone;
   float e = std::round(icons.size), gap = 6;
-  float iy = top + std::round((label.line_height - e) / 2);  // el ícono, centrado en la línea
+  float iy = top + std::round((label.line_height - e) / 2);  // the icon, centered on the line
   float cx = right;
   if (trail) {
     cx -= e;
@@ -150,9 +150,78 @@ float Gui::action(const TextStyle& label, const TextStyle& icons, float right, f
 }
 
 void Gui::progress(float x, float y, float w, float h, float p) {
-  // Redondeada en las puntas (rounded-full); lo hecho, en acento.
+  // Rounded at the ends (rounded-full); the done part, in accent.
   float r = h / 2;
   cv.fill_round_rect(Rect{(int)x, (int)y, (int)w, (int)h}, r, th.hover);
   p = std::min(1.0f, std::max(0.0f, p));
   if (p > 0) cv.fill_round_rect(Rect{(int)x, (int)y, std::max((int)h, (int)std::round(w * p)), (int)h}, r, th.accent);
+}
+
+// --- Widgets painted by the skin ---
+
+void Gui::button(const Rect& r, std::string_view label, const TextStyle& st, int zone, bool on) {
+  int flags = 0;
+  if (!zone) flags |= W_OFF;
+  if (zone && hover == zone) flags |= W_HOT;
+  if (on || (zone && pressed == zone && hover == zone)) flags |= W_DOWN;
+  sk().button(*this, r, label, st, flags);
+  if (zone) zones.add(r, zone);
+}
+
+int Gui::button_width(std::string_view label, const TextStyle& st) const {
+  return (int)text_width(st, label) + 2 * sk().button_pad();
+}
+
+void Gui::field_box(TextEdit& f, int zone, const Rect& box, bool focused, bool caret_on, float* fx, float* fy) {
+  sk().field_frame(*this, box, focused ? W_FOCUS : 0);
+  *fx = (float)box.x + 6;
+  *fy = std::round(box.y + (box.h - f.height()) / 2);
+  if (f.max_lines > 1) *fy = (float)box.y + 4;
+  field(f, zone, *fx, *fy, (float)box.w - 12, focused, caret_on);
+}
+
+void Gui::checkbox(int x, int y, bool on) { sk().checkbox(*this, x, y, on, 0); }
+
+void Gui::combo(const Rect& r, std::string_view text, const TextStyle& st, Color text_color, int zone, bool open) {
+  int flags = (open ? W_OPEN | W_DOWN : 0) | (hover == zone ? W_HOT : 0);
+  sk().combo(*this, r, text, st, text_color, flags);
+  if (zone) zones.add(r, zone);
+}
+
+Rect Gui::window(const Rect& r, std::string_view title, const TextStyle& st, int close_zone) {
+  Rect tb = sk().window(*this, r, title, st);
+  int cb = tb.h - 4;
+  button(Rect{tb.right() - cb - 3, tb.y + 2, cb + 2, cb}, "x", st, close_zone);
+  return tb;
+}
+
+Rect Gui::tabs(const Rect& r, const std::vector<std::string>& labels, int active, const TextStyle& st,
+               const TextStyle& st_active, int zone_base) {
+  int th = (int)st.line_height + 9;
+  Rect page{r.x, r.y + th, r.w, r.h - th};
+  sk().tab_page(*this, page);
+  int tx = r.x;
+  for (size_t k = 0; k < labels.size(); ++k) {
+    bool on = (int)k == active;
+    const TextStyle& s = on ? st_active : st;
+    int tw = (int)text_width(s, labels[k]) + 24;
+    Rect t{tx, on ? r.y - 2 : r.y, tw, on ? th + 4 : th + 1};
+    sk().tab(*this, t, labels[k], s, on, page.y);
+    zones.add(t, zone_base + (int)k);
+    tx += tw + 2;
+  }
+  return page;
+}
+
+Color Gui::row(const Rect& r, int zone, bool selected, bool current) {
+  int flags = (zone && hover == zone ? W_HOT : 0) | (selected ? W_SELECTED : 0) | (current ? W_CURRENT : 0);
+  return sk().row(*this, r, flags);
+}
+
+void Gui::scrollbar(const Rect& track, float total, float view, float scroll) {
+  float max_scroll = total - view;
+  if (max_scroll <= 0) return;
+  int th = std::max(20, (int)(track.h * view / total));
+  int ty = track.y + (int)((track.h - th) * (scroll / max_scroll));
+  sk().scrollbar(*this, track, Rect{track.x, ty, track.w, th});
 }

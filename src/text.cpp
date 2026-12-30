@@ -4,7 +4,7 @@
 
 namespace {
 
-// Recorre `s` llamando a fn(font, cp, x) con el avance ya aplicado entre caracteres (con kerning).
+// Walks `s` calling fn(font, cp, x) with the advance already applied between characters (with kerning).
 template <class Fn>
 float walk(const TextStyle& st, std::string_view s, Fn fn) {
   float x = 0;
@@ -51,7 +51,7 @@ std::string ellipsize(const TextStyle& st, std::string_view s, float max_w) {
   if (text_width(st, s) <= max_w) return std::string(s);
   const char* dots = "\xE2\x80\xA6";  // …
   float dw = text_width(st, dots);
-  // Cortar en límites de carácter UTF-8 hasta que entre.
+  // Cut at UTF-8 character boundaries until it fits.
   std::vector<size_t> cuts;
   size_t i = 0;
   while (i < s.size()) {
@@ -81,7 +81,7 @@ std::string ellipsize_middle(const TextStyle& st, std::string_view s, float max_
     utf8_next(s.data(), s.size(), i);
   }
   cuts.push_back(s.size());
-  // La cola (el nombre del archivo) se lleva hasta el 60% del lugar; la cabeza, lo que sobra.
+  // The tail (the file name) gets up to 60% of the room; the head, whatever is left.
   size_t t = cuts.size() - 1;
   while (t > 0 && text_width(st, s.substr(cuts[t - 1])) <= room * 0.6f) --t;
   std::string_view tail = s.substr(cuts[t]);
@@ -93,7 +93,7 @@ std::string ellipsize_middle(const TextStyle& st, std::string_view s, float max_
 
 float ch_width(const TextStyle& st) { return st.font->advance('0', st.size); }
 
-// --- Párrafos ----------------------------------------------------------------
+// --- Paragraphs ----------------------------------------------------------------
 
 namespace {
 
@@ -101,13 +101,13 @@ struct Word {
   int span;
   std::string text;
   float width;
-  bool space_before;  // hay un espacio (colapsado) antes de esta palabra
+  bool space_before;  // there is a (collapsed) space before this word
 };
 
 }  // namespace
 
 ParagraphLayout layout_paragraph(const std::vector<Span>& spans, const TextStyle& base, float max_w) {
-  // 1. Partir en palabras, colapsando espacios como HTML.
+  // 1. Split into words, collapsing spaces like HTML.
   std::vector<Word> words;
   bool pending_space = false;
   for (int si = 0; si < (int)spans.size(); ++si) {
@@ -131,7 +131,7 @@ ParagraphLayout layout_paragraph(const std::vector<Span>& spans, const TextStyle
     }
   }
 
-  // 2. Agrupar palabras pegadas (sin espacio entre medio): no se pueden separar entre líneas.
+  // 2. Group words stuck together (no space between): they cannot be split across lines.
   ParagraphLayout lay;
   lay.line_height = base.line_height;
   lay.lines.emplace_back();

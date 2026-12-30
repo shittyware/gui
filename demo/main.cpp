@@ -303,7 +303,7 @@ class Demo : public WindowHandler {
 
  private:
   const Theme& th() const { return demo_theme(); }
-  Gui gui(int hover) { return Gui{cv_, th(), zones_, hover, focus_}; }
+  Gui gui(int hover) { return Gui{cv_, th(), zones_, hover, nullptr, 0, focus_}; }
   TextEdit* focused() {
     int i = focus_ - Z_FIELD;
     return i >= 0 && i < F_COUNT ? &fields_[i] : nullptr;

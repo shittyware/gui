@@ -36,7 +36,7 @@ Image image_scale(const Image& src, int w, int h) {
           float wx = std::min<float>(xx + 1, x1) - std::max<float>(xx, x0);
           float wgt = wx * wy;
           const uint8_t* p = &src.rgba[((size_t)yy * src.w + xx) * 4];
-          // Promediar con alfa premultiplicado para que los bordes transparentes no oscurezcan.
+          // Average with premultiplied alpha so transparent edges do not darken.
           double a = p[3] / 255.0;
           acc[0] += p[0] * a * wgt;
           acc[1] += p[1] * a * wgt;

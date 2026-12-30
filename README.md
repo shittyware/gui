@@ -1,10 +1,10 @@
 # gui
 
-A small C++17 widget library that draws everything itself on a pixel canvas: TrueType text, editable text fields, buttons, option switches and progress bars. It brings its own window too (Win32 and X11), so a program needs nothing else to put a window on screen.
+A small C++17 widget library that draws everything itself on a pixel canvas: TrueType text, editable text fields, buttons, option switches, tabs, lists, scroll bars and progress bars. It brings its own window too (Win32 and X11), so a program needs nothing else to put a window on screen.
 
 ![gui-demo, the field page](docs/demo.png)
 
-- **Windows 98, XP and newer:** `gui.dll`. It imports only from `kernel32`, `msvcrt`, `user32`, `gdi32` and `shell32`, and the newer Windows calls are looked up at run time, so the same DLL runs from Windows 98 to Windows 11.
+- **Windows 95, 98, XP and newer:** `gui.dll`. It imports only functions that exist on Windows 98, from `kernel32`, `msvcrt`, `user32`, `gdi32`, `advapi32` and `shell32`. The newer Windows calls are looked up at run time. On NT it uses the Unicode (W) functions, fetched at run time; on 9x, the ANSI (A) ones. So the same DLL runs from Windows 95 to Windows 11.
 - **Linux:** `libgui.so`. It uses the system's libstdc++, the same one the program uses. It does not link libX11: it loads it only when a window opens, so a console program that uses the library to draw to an image runs on a machine without a display.
 
 ## Contents
@@ -16,6 +16,7 @@ A small C++17 widget library that draws everything itself on a pixel canvas: Tru
   - [Images](#images)
   - [Text field](#text-field)
   - [Widgets](#widgets)
+  - [Skins](#skins)
   - [Clickable zones](#clickable-zones)
   - [Keyboard: Tab, Space and Enter](#keyboard-tab-space-and-enter)
   - [Colors](#colors)
@@ -40,6 +41,7 @@ A small C++17 widget library that draws everything itself on a pixel canvas: Tru
 | `keys.h` | Keys and modifiers. |
 | `theme.h` | Color roles. |
 | `widgets.h` | The widgets, the clickable zones and Tab. |
+| `skin.h` | How the classic widgets look: a flat default, replaceable by the program. |
 | `window.h` | The window: events, timer, cursor, clipboard, links. |
 | `popup.h`, `overlay.h` | A small frameless desktop window and an image on top of the desktop (Windows). |
 | `win_text.h` | UTF-8 ↔ UTF-16 / ANSI helpers for Windows (9x and NT). |
@@ -92,6 +94,20 @@ A small C++17 widget library that draws everything itself on a pixel canvas: Tru
 - `button_zone`: the zone of a button the program draws itself, so it also gets Tab and the focus ring
 - `progress`: a progress bar
 
+Painted by the skin (see below):
+
+- `button`, `checkbox`, `combo` (a drop-down box; the program draws its list with `popup` and `row`)
+- `field_box`: a `TextEdit` inside a framed box
+- `tabs`: a row of tabs over a page
+- `window`: a frame with a title bar and a close button, for a dialog drawn inside the window
+- `row`: a list or tree row (hover, selected, current); `tree_guide` for the dotted lines of a tree
+- `scrollbar`: a track and a thumb; the program handles the dragging
+- `raised`, `sunken`, `strip`, `separator`, `group_frame`: boxes, bars and lines
+
+### Skins
+
+`Skin` (`skin.h`) is a class with one virtual function per classic widget: button, field frame, tab, check box, combo, popup, row, scroll bar and the boxes. `Gui::skin` picks one for the frame; without one, `default_skin()` draws them flat with the theme's colors. A program subclasses it for its own look (a Windows 95 look with bevels, for example) without touching the library.
+
 ### Clickable zones
 
 Each widget leaves a zone with a number the program chooses. `Zones::hit(x, y)` gives the topmost one under the mouse, and `clip(from, view)` drops the zones that ended up outside a scrolled part, so what cannot be seen cannot be clicked.
@@ -116,6 +132,8 @@ The program decides what changing stop does (saving a field, for example) and wh
 `window_run(handler, spec)` opens the window and returns when it closes. The handler paints the canvas (`on_paint`) and gets the events: mouse, wheel, keys, characters, paste, timer, resize and focus. Also:
 
 - invalidate the whole window or a rectangle, a timer, `window_wake` from another thread
+- an idle event (`window_set_idle`) to do work in small steps, for programs without threads
+- sockets that report through the window (`window_watch_socket`: `WSAAsyncSelect` on Windows, `select()` on X11) and a name lookup that does not block (`window_resolve`), so the network runs on the window's thread
 - cursor (arrow, hand, I-beam), clipboard, `open_url`, a folder picker
 - dark title bar and title colors, or a title bar drawn by the program (Windows 10 and 11)
 - minimize, maximize, raise; the window's place can be saved and restored
@@ -195,12 +213,8 @@ On Linux the X11 headers are needed to build (not to run).
 
 ## Not there (yet)
 
-- **Widgets an IDE needs:** a menu bar, scroll bars, splitters between panels, a list with selection and a code editor.
-- **Windows 3.1 (16 bits).** The idea is to use this library for an AI IDE that runs on real Windows 3.1. The minimum would be Windows for Workgroups 3.11 in 386 enhanced mode, for Microsoft's TCP/IP. That needs a rewrite:
-  - Compiler: Open Watcom 2.0, "large" memory model, which does not understand C++17. The code would have to be a plain C++ that builds the same with Open Watcom, MinGW and gcc: no heavy STL, no exceptions or RTTI, its own string and arrays.
-  - Drawing: in 16 bits a full-screen canvas and embedded TrueType fonts do not fit. It needs a "painter" layer (rectangle, line, text, measure text, copy image) with a GDI version for Windows 3.1 and the current canvas for XP and Linux.
-  - Memory: in 16 bits no block goes over 64 KB, so the code editor keeps the text in pieces.
-  - Network: Winsock 1.1. HTTPS inside a 16-bit program is expensive; it will probably need a proxy on the local network or a local LLM over HTTP.
+- **Widgets an IDE needs:** a menu bar and splitters between panels. A code editor is not part of the library: [SHITTY](https://github.com/shittyware) puts Scintilla on top of it.
+- **Windows 3.1.** The plan is Win32s (32-bit programs on Windows 3.1), not a 16-bit rewrite: the same code, without threads.
 
 ## Licenses
 

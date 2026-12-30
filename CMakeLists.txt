@@ -29,31 +29,36 @@ add_library(gui SHARED
   src/rich_text.cpp
   src/textedit.cpp
   src/widgets.cpp
+  src/skin.cpp
   src/overlay.cpp
 )
-# La ventana: Win32 en Windows; X11 en Linux, cargada con dlopen al abrir la ventana (libgui.so no
-# pide libX11: solo hacen falta sus headers para compilar).
+# The window: Win32 on Windows; X11 on Linux, loaded with dlopen when the window opens (libgui.so does not
+# require libX11: only its headers are needed to build).
 if(WIN32)
-  target_sources(gui PRIVATE src/window_win32.cpp src/popup_win32.cpp src/overlay_win32.cpp src/win9x_shims.cpp)
-  target_link_libraries(gui PRIVATE gdi32 user32 shell32 advapi32 ole32)
+  target_sources(gui PRIVATE src/window_win32.cpp src/popup_win32.cpp src/overlay_win32.cpp)
+  # The GCC runtime's W functions, replaced so they work on 9x (src/win9x_shims.cpp). 32-bit Windows only.
+  if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    target_sources(gui PRIVATE src/win9x_shims.cpp)
+  endif()
+  target_link_libraries(gui PRIVATE gdi32 user32 shell32 advapi32)
 else()
   find_package(X11 REQUIRED)
   target_sources(gui PRIVATE src/window_x11.cpp)
   target_include_directories(gui PRIVATE ${X11_INCLUDE_DIR})
   target_link_libraries(gui PRIVATE ${CMAKE_DL_LIBS})
 endif()
-# include/gui/*.h es lo que ven los programas. stb va también: la librería exporta sus funciones
-# (leer imágenes, escribir PNG).
+# include/gui/*.h is what programs see. stb goes too: the library exports its functions
+# (reading images, writing PNG).
 target_include_directories(gui PUBLIC include third_party)
 target_compile_options(gui PRIVATE -Wall -Wextra -Wno-unused-parameter)
-# Lleva su propia libstdc++ adentro (como los .exe) y exporta solo lo suyo.
+# Carries its own libstdc++ inside (like the .exe) and exports only its own symbols.
 if(WIN32)
-  set_target_properties(gui PROPERTIES PREFIX "")  # "gui.dll", no "libgui.dll"
+  set_target_properties(gui PROPERTIES PREFIX "")  # "gui.dll", not "libgui.dll"
   target_link_options(gui PRIVATE -static -static-libgcc -static-libstdc++ -Wl,--exclude-libs,ALL)
 else()
-  # En Linux, la libstdc++ del sistema (una sola copia para la librería y el programa). Con una copia
-  # en cada uno, el g++ de CentOS 7 (formato viejo de std::string) rompe al liberar un texto vacío
-  # creado del otro lado ("free(): invalid pointer").
+  # On Linux, the system libstdc++ (one copy for the library and the program). With a copy
+  # in each, CentOS 7's g++ (old std::string ABI) breaks when freeing an empty string
+  # created on the other side ("free(): invalid pointer").
 endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
   target_link_options(gui PRIVATE -s)

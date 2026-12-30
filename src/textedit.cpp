@@ -50,7 +50,15 @@ void TextEdit::set_width(float w) {
 
 void TextEdit::relayout() {
   rich_.clear();
-  rich_.append(text_, style, role);
+  if (masked) {
+    // One dot per character: positions line up with text_ character by character.
+    std::string dots;
+    for (char c : text_)
+      if (((unsigned char)c & 0xC0) != 0x80) dots += "\xE2\x80\xA2";  // U+2022
+    rich_.append(dots, style, role);
+  } else {
+    rich_.append(text_, style, role);
+  }
   lay_ = layout_rich(rich_, style, wrap ? width_ : 1e9f);
   caret_ = std::min(caret_, lay_.chars());
   anchor_ = std::min(anchor_, lay_.chars());
@@ -113,7 +121,7 @@ void TextEdit::draw(Canvas& cv, float x, float y, const Theme& th, bool focused,
     RichLayout gl = layout_rich(gt, style, 1e9f);
     RichDraw gd;
     gd.theme = &th;
-    float ex;  // donde termina el texto (con sus espacios)
+    float ex;  // where the text ends (with its spaces)
     int line;
     lay_.caret(lay_.chars(), ex, line);
     draw_rich(cv, gt, gl, ox + ex, oy + lay_.lines[line].top, gd);
@@ -123,7 +131,7 @@ void TextEdit::draw(Canvas& cv, float x, float y, const Theme& th, bool focused,
     int line;
     lay_.caret(caret_, cx, line);
     const RichLayout::Line& ln = lay_.lines[line];
-    // Caret de 1 px, del alto de la letra (no de toda la línea), como en los navegadores.
+    // 1 px caret, as tall as the letters (not the whole line), like browsers.
     float asc = style.font->ascent(style.size), desc = style.font->descent(style.size);
     int top = (int)std::round(oy + ln.baseline - asc), bot = (int)std::round(oy + ln.baseline + desc);
     cv.fill_rect(Rect{(int)std::round(ox + cx), top, 1, bot - top}, th.text);
@@ -131,10 +139,10 @@ void TextEdit::draw(Canvas& cv, float x, float y, const Theme& th, bool focused,
   cv.pop_clip();
 }
 
-// --- Edición ---------------------------------------------------------------------
+// --- Editing ---------------------------------------------------------------------
 
 void TextEdit::push_undo(int kind) {
-  // Escribir letras seguidas, o borrar seguido, es un solo paso de deshacer.
+  // Typing letters in a row, or deleting in a row, is a single undo step.
   bool merge = kind != K_OTHER && kind == last_kind_ && !undo_.empty();
   last_kind_ = kind;
   redo_.clear();
@@ -182,7 +190,13 @@ void TextEdit::select_all() {
   ensure_visible();
 }
 
-std::string TextEdit::selected_text() const { return lay_.slice(text_, caret_, anchor_); }
+void TextEdit::select_range(int from, int to) {
+  anchor_ = std::clamp(from, 0, lay_.chars());
+  caret_ = std::clamp(to, 0, lay_.chars());
+  ensure_visible();
+}
+
+std::string TextEdit::selected_text() const { return masked ? std::string() : lay_.slice(text_, caret_, anchor_); }
 
 EditAction TextEdit::key(int key, int mods) {
   bool shift = mods & KMOD_SHIFT, ctrl = mods & KMOD_CTRL;
@@ -216,7 +230,7 @@ EditAction TextEdit::key(int key, int mods) {
       lay_.caret(caret_, cx, line);
       const RichLayout::Line& ln = lay_.lines[line];
       int e = ln.last;
-      if (line + 1 < (int)lay_.lines.size()) e = std::max(ln.first, e - 1);  // antes del '\n' o del corte
+      if (line + 1 < (int)lay_.lines.size()) e = std::max(ln.first, e - 1);  // before the '\n' or the break
       move_to(e, shift);
       return EditAction::Moved;
     }
@@ -226,7 +240,7 @@ EditAction TextEdit::key(int key, int mods) {
         move_to(0, shift);
         return EditAction::Moved;
       }
-      move_to(line_move(-1), shift);  // move_to no toca pref_x_: la x se mantiene línea a línea
+      move_to(line_move(-1), shift);  // move_to does not touch pref_x_: x is kept line to line
       return EditAction::Moved;
     case KEY_DOWN:
       if (caret_line() + 1 >= (int)lay_.lines.size()) {
@@ -262,7 +276,7 @@ EditAction TextEdit::key(int key, int mods) {
       return ctrl && sel ? EditAction::Copy : EditAction::None;
     case KEY_X:
       if (!ctrl || !sel) return EditAction::None;
-      return EditAction::Cut;  // el que llama copia y después llama a key(KEY_DELETE)
+      return EditAction::Cut;  // the caller copies and then calls key(KEY_DELETE)
     case KEY_V:
       return ctrl ? EditAction::PasteRequest : EditAction::None;
     case KEY_Z:
@@ -298,12 +312,12 @@ EditAction TextEdit::input_char(uint32_t cp) {
   if (cp == '\t') cp = ' ';
   int lo = std::min(caret_, anchor_), hi = std::max(caret_, anchor_);
   if (lo != hi) {
-    // Escribir sobre una selección: el deshacer vuelve al texto con la selección,
-    // y lo que se siga escribiendo va en el mismo paso.
+    // Typing over a selection: undo goes back to the text with the selection,
+    // and whatever is typed next goes in the same step.
     push_undo(K_OTHER);
     last_kind_ = K_TYPE;
   }
-  // Un espacio cierra el grupo de deshacer: se deshace de a palabras.
+  // A space closes the undo group: undo goes word by word.
   int kind = cp == ' ' ? K_OTHER : K_TYPE;
   replace(lo, hi, encode(cp), kind);
   if (cp == ' ') last_kind_ = K_OTHER;

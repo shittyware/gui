@@ -3,11 +3,11 @@
 
 #include "gui/canvas.h"
 
-// Decodifica PNG o JPEG desde memoria. Imagen vacía si falla.
+// Decodes PNG or JPEG from memory. Empty image on failure.
 Image image_decode(const unsigned char* data, size_t size);
 
-// Achica (o agranda) con promedio de área: se ve bien al bajar mucho de tamaño, como el logo de 1024 a 20.
+// Shrinks (or enlarges) with area averaging: looks good when scaling down a lot, like a 1024 logo to 20.
 Image image_scale(const Image& src, int w, int h);
 
-// Tapa de mentira para el showcase: degradé oscuro con ruido, hasta que haya tapas reales (fase 4).
+// Fake cover for the showcase: dark gradient with noise, until there are real covers.
 Image image_placeholder_cover(int size);

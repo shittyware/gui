@@ -28,8 +28,8 @@ bool Font::load(const unsigned char* ttf, int index) {
   if (!ttf) return false;
   int off = stbtt_GetFontOffsetForIndex(ttf, index);
   if (off < 0 || !stbtt_InitFont(&d_->info, ttf, off)) return false;
-  // Métricas verticales: si la fuente pide usar las "typo" (USE_TYPO_METRICS), como hace el navegador;
-  // si no, las de la tabla hhea.
+  // Vertical metrics: if the font asks for the "typo" ones (USE_TYPO_METRICS), like browsers do;
+  // otherwise, the hhea table ones.
   stbtt_GetFontVMetrics(&d_->info, &d_->asc, &d_->desc, &d_->gap);
   d_->ok = true;
   return true;
@@ -41,7 +41,7 @@ float Font::descent(float px) const { return -d_->desc * d_->scale(px); }
 bool Font::has(uint32_t cp) const { return d_->ok && d_->index(cp) != 0; }
 
 Font* Font::resolve(uint32_t cp) {
-  // Cadena de reserva con límite: puede haber ciclos (DM Sans -> Space Mono -> DM Sans).
+  // Bounded fallback chain: there may be cycles (DM Sans -> Space Mono -> DM Sans).
   Font* f = this;
   for (int i = 0; i < 4 && f; ++i, f = f->fallback_)
     if (f->has(cp)) return f;

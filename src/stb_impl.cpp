@@ -1,4 +1,4 @@
-// Implementaciones de las librerías stb (de un solo header). Se compilan una sola vez, acá.
+// Implementations of the stb (single header) libraries. Compiled once, here.
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb/stb_truetype.h"
 

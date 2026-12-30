@@ -1,5 +1,5 @@
-// The overlay (overlay.h) on Win32: a layered WS_POPUP with UpdateLayeredWindow (Windows 2000 and later), on top
-// of everything, transparent to clicks (WS_EX_TRANSPARENT), without focus and not in the taskbar. Not on 9x.
+// The overlay (overlay.h) on Win32: layered WS_POPUP with UpdateLayeredWindow (Windows 2000 and later), on
+// top of everything, click-through (WS_EX_TRANSPARENT), no focus and not in the taskbar.
 #include <windows.h>
 
 #include "gui/overlay.h"
@@ -17,7 +17,7 @@
 
 namespace {
 
-// UpdateLayeredWindow is from Windows 2000: 9x lacks it (fetched by hand) and the layered window does not open.
+// UpdateLayeredWindow is from Windows 2000: 9x lacks it (it is fetched by hand) and the layered window does not open.
 typedef BOOL(WINAPI* UlwFn)(HWND, HDC, POINT*, SIZE*, HDC, POINT*, COLORREF, BLENDFUNCTION*, DWORD);
 UlwFn ulw() {
   static const UlwFn f = win_proc<UlwFn>("user32.dll", "UpdateLayeredWindow");
@@ -79,7 +79,7 @@ bool overlay_show(const Image& img, int x, int y) {
     ReleaseDC(nullptr, screen);
     return false;
   }
-  // UpdateLayeredWindow quiere BGRA premultiplicado.
+  // UpdateLayeredWindow wants premultiplied BGRA.
   uint32_t* dst = (uint32_t*)bits;
   const uint8_t* src = img.rgba.data();
   for (size_t i = 0; i < (size_t)img.w * img.h; ++i, src += 4) {
@@ -97,7 +97,7 @@ bool overlay_show(const Image& img, int x, int y) {
   DeleteDC(mem);
   ReleaseDC(nullptr, screen);
   if (fresh) ShowWindow(g_ov, SW_SHOWNOACTIVATE);
-  // Another "always on top" window (the widget, Task Manager) may end up above it: raise it again.
+  // Another "always on top" window (a widget, the task manager) may end up above: raise it again.
   SetWindowPos(g_ov, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   return ok != FALSE;
 }

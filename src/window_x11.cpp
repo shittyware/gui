@@ -1,10 +1,13 @@
-// Ventana para Linux: X11 pelado. El marco (título, botones, bordes) lo pone el gestor de ventanas.
+// Window for Linux and BSD: plain X11. The frame (title, buttons, borders) comes from the window manager.
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/cursorfont.h>
 #include <X11/keysym.h>
 #include <dlfcn.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <spawn.h>
 #include <sys/select.h>
 #include <sys/wait.h>
@@ -22,9 +25,9 @@
 
 extern char** environ;
 
-// libX11 no se enlaza: se carga con dlopen al abrir la ventana, así libgui.so y los programas de
-// consola que la usan andan en un Linux sin escritorio. Cada función de X que se usa está en la
-// tabla; los #define de abajo hacen que el resto del archivo llame por la tabla sin cambiar nada.
+// libX11 is not linked: it is loaded with dlopen when the window opens, so libgui.so and the console
+// programs using it work on a Linux without a desktop. Every X function used is in the
+// table; the #defines below make the rest of the file call through the table without changes.
 #define GUI_X11_FUNCS(F) \
   F(XAllocSizeHints) \
   F(XChangeProperty) \
@@ -86,13 +89,13 @@ bool load_x11(std::string* error) {
   if (loaded) return true;
   void* h = dlopen("libX11.so.6", RTLD_NOW | RTLD_GLOBAL);
   if (!h) {
-    if (error) *error = "no encuentro libX11.so.6 (hace falta un escritorio con X11)";
+    if (error) *error = "libX11.so.6 not found (an X11 desktop is needed)";
     return false;
   }
 #define F(n)                                              \
   g_x.n = reinterpret_cast<decltype(&::n)>(dlsym(h, #n)); \
   if (!g_x.n) {                                           \
-    if (error) *error = "a libX11 le falta " #n;          \
+    if (error) *error = "libX11 is missing " #n;          \
     return false;                                         \
   }
   GUI_X11_FUNCS(F)
@@ -154,8 +157,8 @@ namespace {
 
 Display* g_dpy = nullptr;
 Window g_win = 0;
-int g_hot_button = 0;      // window_set_hot_button (número de botón de X: 2, 8 o 9)
-int g_grabbed_button = 0;  // el que está tomado en la raíz
+int g_hot_button = 0;      // window_set_hot_button (X button number: 2, 8 or 9)
+int g_grabbed_button = 0;  // the one grabbed on the root window
 WindowHandler* g_handler = nullptr;
 bool g_dirty = true;
 bool g_running = false;
@@ -164,28 +167,40 @@ int g_w = 0, g_h = 0;
 GC g_gc;
 XIM g_im = nullptr;
 XIC g_ic = nullptr;
-Cursor g_cursors[3];
+Cursor g_cursors[4];
 int g_cursor_now = -1;
 
 int g_timer_ms = 0;
+bool g_idle = false;  // window_set_idle: do not sleep while there are no events
 double g_timer_next = 0;
-int g_wake_pipe[2] = {-1, -1};  // window_wake() escribe un byte desde otro hilo
+int g_wake_pipe[2] = {-1, -1};  // window_wake() writes a byte from another thread
+struct Watched {
+  int fd;
+  bool write;
+};
+std::vector<Watched> g_watched;  // window_watch_socket
+struct Resolved {
+  int id;
+  std::string ip;
+};
+std::vector<Resolved> g_resolved;  // window_resolve results, sent from the loop
+int g_next_lookup = 1;
 
 Atom WM_DELETE;
 Atom CLIPBOARD, UTF8_STRING, TARGETS, INCR, GUI_SEL, TEXT_ATOM;
 
-// --- Portapapeles -----------------------------------------------------------
-// Lo que copiamos nosotros (somos dueños de CLIPBOARD mientras nadie más copie).
+// --- Clipboard --------------------------------------------------------------
+// What we copied (we own CLIPBOARD until someone else copies).
 std::string g_clip;
 bool g_clip_owner = false;
-// Envío en partes (INCR) a otro programa que nos pidió un texto largo.
+// Sending in parts (INCR) to another program that asked us for a long text.
 struct IncrSend {
   Window requestor;
   Atom property, target;
   size_t offset;
 };
 std::vector<IncrSend> g_incr_sends;
-// Recepción: pedido en curso.
+// Receiving: request in progress.
 bool g_paste_pending = false;
 bool g_paste_incr = false;
 bool g_paste_tried_string = false;
@@ -244,14 +259,14 @@ void paint() {
                              (char*)cv.pixels(), cv.width(), cv.height(), 32, cv.width() * 4);
   if (img) {
     XPutImage(g_dpy, g_win, g_gc, img, 0, 0, 0, 0, cv.width(), cv.height());
-    img->data = nullptr;  // el buffer es del Canvas
+    img->data = nullptr;  // the buffer belongs to the Canvas
     XDestroyImage(img);
   }
   XFlush(g_dpy);
   g_dirty = false;
 }
 
-// --- Portapapeles: somos dueños y otro programa pide el texto -------------------------------------
+// --- Clipboard: we own it and another program asks for the text ------------------------------------
 
 void answer_selection_request(const XSelectionRequestEvent& rq) {
   XSelectionEvent ev{};
@@ -261,7 +276,7 @@ void answer_selection_request(const XSelectionRequestEvent& rq) {
   ev.target = rq.target;
   ev.time = rq.time;
   ev.property = None;
-  Atom prop = rq.property != None ? rq.property : rq.target;  // clientes viejos mandan None
+  Atom prop = rq.property != None ? rq.property : rq.target;  // old clients send None
 
   if (rq.selection == CLIPBOARD && g_clip_owner) {
     if (rq.target == TARGETS) {
@@ -274,8 +289,8 @@ void answer_selection_request(const XSelectionRequestEvent& rq) {
         XChangeProperty(g_dpy, rq.requestor, prop, type, 8, PropModeReplace, (const unsigned char*)g_clip.data(),
                         (int)g_clip.size());
       } else {
-        // Texto largo: protocolo INCR. Se anuncia el tamaño y se manda por partes cada vez que el
-        // otro programa borra la propiedad.
+        // Long text: INCR protocol. The size is announced and the text is sent in parts each time the
+        // other program deletes the property.
         long size = (long)g_clip.size();
         XSelectInput(g_dpy, rq.requestor, PropertyChangeMask);
         XChangeProperty(g_dpy, rq.requestor, prop, INCR, 32, PropModeReplace, (unsigned char*)&size, 1);
@@ -297,7 +312,7 @@ void continue_incr_send(const XPropertyEvent& pe) {
     XChangeProperty(g_dpy, s.requestor, s.property, s.target, 8, PropModeReplace,
                     (const unsigned char*)g_clip.data() + s.offset, (int)n);
     XFlush(g_dpy);
-    if (n == 0) {  // la parte vacía cierra la transferencia
+    if (n == 0) {  // the empty part ends the transfer
       g_incr_sends.erase(g_incr_sends.begin() + i);
     } else {
       s.offset += n;
@@ -306,7 +321,7 @@ void continue_incr_send(const XPropertyEvent& pe) {
   }
 }
 
-// --- Portapapeles: pedimos el texto a otro programa ------------------------------------------------
+// --- Clipboard: we ask another program for the text ---------------------------------------------
 
 void finish_paste(bool ok) {
   WinEvent e;
@@ -320,7 +335,7 @@ void finish_paste(bool ok) {
 void on_selection_notify(const XSelectionEvent& se) {
   if (!g_paste_pending || se.selection != CLIPBOARD) return;
   if (se.property == None) {
-    // El dueño no sabe dar UTF-8: probar con STRING (Latin-1) una vez.
+    // The owner cannot provide UTF-8: try STRING (Latin-1) once.
     if (!g_paste_tried_string) {
       g_paste_tried_string = true;
       XConvertSelection(g_dpy, CLIPBOARD, XA_STRING, GUI_SEL, g_win, CurrentTime);
@@ -336,7 +351,7 @@ void on_selection_notify(const XSelectionEvent& se) {
   XGetWindowProperty(g_dpy, g_win, GUI_SEL, 0, 0x7FFFFFFF, True, AnyPropertyType, &type, &format, &n, &after,
                      &data);
   if (type == INCR) {
-    // Viene por partes: cada PropertyNewValue trae una; la vacía es la última.
+    // It comes in parts: each PropertyNewValue brings one; the empty one is the last.
     g_paste_incr = true;
     g_paste_buf.clear();
   } else if (data) {
@@ -381,8 +396,8 @@ void set_cursor_shape(int c) {
 void handle(XEvent& ev) {
   switch (ev.type) {
     case MappingNotify:
-      // Cambió el teclado (otra distribución, o xdotool que mapea una tecla para escribir "ó"): sin esto,
-      // Xlib sigue con el mapa viejo y la próxima tecla sale mal o no sale.
+      // The keyboard changed (another layout, or xdotool mapping a key to type "ó"): without this,
+      // Xlib keeps the old map and the next key comes out wrong or not at all.
       XRefreshKeyboardMapping(&ev.xmapping);
       break;
     case Expose:
@@ -410,7 +425,7 @@ void handle(XEvent& ev) {
       break;
     }
     case LeaveNotify: {
-      if (ev.xcrossing.mode != NotifyNormal) break;  // los grabs del mouse no cuentan
+      if (ev.xcrossing.mode != NotifyNormal) break;  // mouse grabs do not count
       WinEvent e;
       e.type = WinEvent::MouseLeave;
       send(e);
@@ -423,12 +438,14 @@ void handle(XEvent& ev) {
         send(e);
         break;
       }
-      if (ev.xbutton.button == Button4 || ev.xbutton.button == Button5) {
+      if (ev.xbutton.button == Button4 || ev.xbutton.button == Button5 || ev.xbutton.button == 6 ||
+          ev.xbutton.button == 7) {  // 6 and 7: the wheel sideways (left, right)
         WinEvent e;
         e.type = WinEvent::Wheel;
         e.x = ev.xbutton.x;
         e.y = ev.xbutton.y;
-        e.wheel = ev.xbutton.button == Button4 ? 1.0f : -1.0f;
+        if (ev.xbutton.button == 6 || ev.xbutton.button == 7) e.wheel_x = ev.xbutton.button == 7 ? 1.0f : -1.0f;
+        else e.wheel = ev.xbutton.button == Button4 ? 1.0f : -1.0f;
         e.mods = mods_of(ev.xbutton.state);
         send(e);
       } else if (ev.xbutton.button == Button1) {
@@ -472,7 +489,7 @@ void handle(XEvent& ev) {
       }
       int mods = mods_of(ev.xkey.state);
       int key = map_keysym(ks);
-      // Atajos y teclas especiales.
+      // Shortcuts and special keys.
       bool special = key != KEY_NONE && (key < KEY_A || key > KEY_Z || (mods & KMOD_CTRL));
       if (special) {
         WinEvent e;
@@ -480,10 +497,11 @@ void handle(XEvent& ev) {
         e.key = key;
         e.mods = mods;
         send(e);
-        break;
+        // Space is a key (for a button with the keyboard on it) and also a character (for text).
+        if (key != KEY_SPACE || (mods & KMOD_CTRL)) break;
       }
       if (mods & KMOD_CTRL) break;
-      // Texto: puede venir más de un carácter (composición).
+      // Text: more than one character may come (composition).
       size_t i = 0;
       while ((int)i < n) {
         unsigned char c = (unsigned char)buf[i];
@@ -536,20 +554,20 @@ int window_run(WindowHandler* handler, const WindowSpec& spec, std::string* erro
   g_handler = handler;
   int w = spec.w, h = spec.h;
   const char* title_utf8 = spec.title.c_str();
-  // Necesario para que XIM componga teclas muertas (á, ñ) según el teclado del usuario.
+  // Needed so XIM composes dead keys (á, ñ) according to the user's keyboard.
   std::setlocale(LC_CTYPE, "");
   XSetLocaleModifiers("");
 
   g_dpy = XOpenDisplay(nullptr);
   if (!g_dpy) {
-    if (error) *error = "no hay pantalla (DISPLAY)";
+    if (error) *error = "no display (DISPLAY)";
     return 1;
   }
   int scr = DefaultScreen(g_dpy);
   if (DefaultDepth(g_dpy, scr) < 24) return 2;
 
   int sw = DisplayWidth(g_dpy, scr), sh = DisplayHeight(g_dpy, scr);
-  // En pantallas chicas se achica para entrar (el gestor de ventanas agrega el marco).
+  // On small screens it shrinks to fit (the window manager adds the frame).
   if (w > sw) w = sw;
   if (h > sh - 40) h = sh - 40;
   g_w = w;
@@ -567,13 +585,13 @@ int window_run(WindowHandler* handler, const WindowSpec& spec, std::string* erro
   GUI_SEL = XInternAtom(g_dpy, "GUI_SEL", False);
   XSetWMProtocols(g_dpy, g_win, &WM_DELETE, 1);
 
-  // Tamaño máximo de una propiedad de una sola vez (más grande va por INCR).
+  // Maximum size of a property in one go (bigger goes through INCR).
   long max_req = XExtendedMaxRequestSize(g_dpy);
   if (!max_req) max_req = XMaxRequestSize(g_dpy);
   g_max_chunk = (size_t)max_req * 4 - 1024;
   if (g_max_chunk > 256 * 1024) g_max_chunk = 256 * 1024;
 
-  // Título (UTF-8) y nombre de clase.
+  // Title (UTF-8) and class name.
   Atom net_name = XInternAtom(g_dpy, "_NET_WM_NAME", False);
   XChangeProperty(g_dpy, g_win, net_name, UTF8_STRING, 8, PropModeReplace, (const unsigned char*)title_utf8,
                   (int)std::strlen(title_utf8));
@@ -582,6 +600,20 @@ int window_run(WindowHandler* handler, const WindowSpec& spec, std::string* erro
   if (!res_class.empty() && res_class[0] >= 'a' && res_class[0] <= 'z') res_class[0] = (char)(res_class[0] - 32);
   XClassHint ch{(char*)spec.app_id.c_str(), (char*)res_class.c_str()};
   XSetClassHint(g_dpy, g_win, &ch);
+  if (!spec.icon.empty()) {  // _NET_WM_ICON: width, height, then ARGB pixels, each in a long (as Xlib wants)
+    const Image& im = spec.icon;
+    std::vector<unsigned long> data;
+    data.reserve(2 + (size_t)im.w * im.h);
+    data.push_back((unsigned long)im.w);
+    data.push_back((unsigned long)im.h);
+    for (int i = 0; i < im.w * im.h; ++i) {
+      const uint8_t* p = &im.rgba[(size_t)i * 4];
+      data.push_back((unsigned long)p[3] << 24 | (unsigned long)p[0] << 16 | (unsigned long)p[1] << 8 | p[2]);
+    }
+    Atom net_icon = XInternAtom(g_dpy, "_NET_WM_ICON", False);
+    XChangeProperty(g_dpy, g_win, net_icon, XA_CARDINAL, 32, PropModeReplace, (const unsigned char*)data.data(),
+                    (int)data.size());
+  }
 
   XSizeHints* sz = XAllocSizeHints();
   sz->flags = PMinSize;
@@ -590,7 +622,7 @@ int window_run(WindowHandler* handler, const WindowSpec& spec, std::string* erro
   XSetWMNormalHints(g_dpy, g_win, sz);
   XFree(sz);
 
-  // Método de entrada (teclas muertas, composición).
+  // Input method (dead keys, composition).
   g_im = XOpenIM(g_dpy, nullptr, nullptr, nullptr);
   if (g_im) {
     g_ic = XCreateIC(g_im, XNInputStyle, XIMPreeditNothing | XIMStatusNothing, XNClientWindow, g_win, XNFocusWindow,
@@ -606,6 +638,7 @@ int window_run(WindowHandler* handler, const WindowSpec& spec, std::string* erro
   g_cursors[CURSOR_ARROW] = XCreateFontCursor(g_dpy, XC_left_ptr);
   g_cursors[CURSOR_IBEAM] = XCreateFontCursor(g_dpy, XC_xterm);
   g_cursors[CURSOR_HAND] = XCreateFontCursor(g_dpy, XC_hand2);
+  g_cursors[CURSOR_SIZE_WE] = XCreateFontCursor(g_dpy, XC_sb_h_double_arrow);
 
   g_gc = XCreateGC(g_dpy, g_win, 0, nullptr);
   window_set_dark(g_dark);
@@ -620,22 +653,53 @@ int window_run(WindowHandler* handler, const WindowSpec& spec, std::string* erro
   int wfd = g_wake_pipe[0];
   g_running = true;
   while (g_running) {
+    if (!g_resolved.empty()) {
+      std::vector<Resolved> done;
+      done.swap(g_resolved);
+      for (const Resolved& r : done) {
+        WinEvent e;
+        e.type = WinEvent::Resolved;
+        e.button = r.id;
+        e.text = r.ip;
+        send(e);
+      }
+      continue;
+    }
     if (g_dirty && !XPending(g_dpy)) paint();
     if (!XPending(g_dpy)) {
-      // Esperar eventos de X o el próximo tick del timer.
-      fd_set fds;
+      // Wait for X events, the program's sockets or the next timer tick.
+      fd_set fds, wfds;
       FD_ZERO(&fds);
+      FD_ZERO(&wfds);
       FD_SET(fd, &fds);
       if (wfd >= 0) FD_SET(wfd, &fds);
+      int top = std::max(fd, wfd);
+      for (const Watched& w : g_watched) {
+        FD_SET(w.fd, &fds);
+        if (w.write) FD_SET(w.fd, &wfds);
+        top = std::max(top, w.fd);
+      }
       timeval tv, *tvp = nullptr;
-      if (g_timer_ms > 0) {
+      if (g_idle) {
+        tv.tv_sec = tv.tv_usec = 0;  // just look, do not wait
+        tvp = &tv;
+      } else if (g_timer_ms > 0) {
         double wait = g_timer_next - now_ms();
         if (wait < 0) wait = 0;
         tv.tv_sec = (long)(wait / 1000);
         tv.tv_usec = (long)((wait - tv.tv_sec * 1000) * 1000);
         tvp = &tv;
       }
-      select(std::max(fd, wfd) + 1, &fds, nullptr, nullptr, tvp);
+      if (select(top + 1, &fds, &wfds, nullptr, tvp) > 0) {
+        bool io = false;
+        for (const Watched& w : g_watched)
+          if (FD_ISSET(w.fd, &fds) || FD_ISSET(w.fd, &wfds)) io = true;
+        if (io) {
+          WinEvent e;
+          e.type = WinEvent::Io;
+          send(e);
+        }
+      }
       if (wfd >= 0 && FD_ISSET(wfd, &fds)) {
         char buf[64];
         while (read(wfd, buf, sizeof buf) > 0) {
@@ -651,11 +715,18 @@ int window_run(WindowHandler* handler, const WindowSpec& spec, std::string* erro
         send(e);
         continue;
       }
-      if (!XPending(g_dpy)) continue;
+      if (!XPending(g_dpy)) {
+        if (g_idle) {
+          WinEvent e;
+          e.type = WinEvent::Idle;
+          send(e);
+        }
+        continue;
+      }
     }
     XEvent ev;
     XNextEvent(g_dpy, &ev);
-    if (XFilterEvent(&ev, None)) continue;  // el método de entrada se lo quedó (tecla muerta)
+    if (XFilterEvent(&ev, None)) continue;  // the input method took it (dead key)
     handle(ev);
   }
   if (g_ic) XDestroyIC(g_ic);
@@ -669,33 +740,35 @@ int window_run(WindowHandler* handler, const WindowSpec& spec, std::string* erro
 
 void window_invalidate() { g_dirty = true; }
 
+void window_paint_now() {}  // the X11 loop paints as soon as it gets back: nothing holds it
+
 void window_set_dark(bool dark) {
   g_dark = dark;
   if (!g_dpy) return;
-  // GNOME y otros escritorios GTK pintan la barra de título oscura con esta propiedad.
+  // GNOME and other GTK desktops paint the title bar dark with this property.
   Atom variant = XInternAtom(g_dpy, "_GTK_THEME_VARIANT", False);
   const char* v = dark ? "dark" : "light";
   XChangeProperty(g_dpy, g_win, variant, UTF8_STRING, 8, PropModeReplace, (const unsigned char*)v, (int)std::strlen(v));
   XFlush(g_dpy);
 }
 
-bool window_own_title() { return false; }  // own_title es solo de Windows
+bool window_own_title() { return false; }  // own_title is Windows only
 void window_minimize() {}
 void window_toggle_maximize() {}
 bool window_maximized() { return false; }
-void window_set_title_colors(uint32_t, uint32_t, uint32_t) {}  // la barra la pinta el escritorio
+void window_set_title_colors(uint32_t, uint32_t, uint32_t) {}  // the desktop paints the title bar
 
-void window_set_thumb_buttons(const std::vector<ThumbButton>&) {}  // no hay barra de tareas con eso
+void window_set_thumb_buttons(const std::vector<ThumbButton>&) {}  // no taskbar with that
 int window_thumb_icon_size() { return 16; }
 
-WindowPlace window_place() { return WindowPlace(); }  // todavía no: la posición la decide el escritorio
+WindowPlace window_place() { return WindowPlace(); }  // not yet: the desktop decides the position
 
 namespace {
 int ignore_x_error(Display*, XErrorEvent*) { return 0; }
 }  // namespace
 
-// El botón se toma en la ventana raíz: llega aunque el mouse esté sobre otro programa. Si otro ya lo
-// tiene tomado, X contesta con un error (BadAccess) que se ignora: el botón queda sin asignar.
+// The button is grabbed on the root window: it arrives even if the mouse is over another program. If
+// someone else already grabbed it, X answers with an error (BadAccess) that is ignored: the button stays unassigned.
 void window_set_hot_button(int button) {
   g_hot_button = button == 2 || button == 8 || button == 9 ? button : 0;
   if (!g_dpy) return;
@@ -712,17 +785,51 @@ void window_set_hot_button(int button) {
 
 void window_invalidate_rect(int, int, int, int) { window_invalidate(); }
 
-void window_paint_rect(int* x, int* y, int* w, int* h) { *x = *y = *w = *h = 0; }  // siempre todo
+void window_paint_rect(int* x, int* y, int* w, int* h) { *x = *y = *w = *h = 0; }  // always everything
 
 void window_close() { g_running = false; }
 
-// Solo la usa la ventanita (popup), que en Linux todavía no está.
+// Only used by the popup, which is not on Linux yet.
 void window_raise() {}
 
 bool window_pick_folder(const std::string&, const std::string&, std::string*) { return false; }
 
 void window_set_cursor(MouseCursor c) {
   if (g_dpy) set_cursor_shape((int)c);
+}
+
+void window_set_idle(bool on) { g_idle = on; }
+
+void window_watch_socket(uintptr_t sock, bool write) {
+  for (Watched& w : g_watched)
+    if (w.fd == (int)sock) {
+      w.write = write;
+      return;
+    }
+  g_watched.push_back(Watched{(int)sock, write});
+}
+
+void window_unwatch_socket(uintptr_t sock) {
+  for (size_t i = 0; i < g_watched.size(); ++i)
+    if (g_watched[i].fd == (int)sock) {
+      g_watched.erase(g_watched.begin() + (long)i);
+      return;
+    }
+}
+
+int window_resolve(const std::string& host) {
+  // getaddrinfo blocks, but a lookup takes milliseconds; the answer still arrives as an event, like on Windows.
+  addrinfo hints{}, *res = nullptr;
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  Resolved r{g_next_lookup++, ""};
+  if (getaddrinfo(host.c_str(), nullptr, &hints, &res) == 0 && res) {
+    char ip[INET_ADDRSTRLEN];
+    if (inet_ntop(AF_INET, &((sockaddr_in*)res->ai_addr)->sin_addr, ip, sizeof ip)) r.ip = ip;
+    freeaddrinfo(res);
+  }
+  g_resolved.push_back(r);
+  return r.id;
 }
 
 void window_set_timer(int ms) {
@@ -739,7 +846,7 @@ void clipboard_set(const std::string& utf8) {
 
 void clipboard_request() {
   if (!g_dpy) return;
-  if (g_clip_owner) {  // copiado por nosotros: no hace falta ir a X
+  if (g_clip_owner) {  // copied by us: no need to go to X
     WinEvent e;
     e.type = WinEvent::Paste;
     e.text = g_clip;
@@ -764,13 +871,13 @@ void open_url(const std::string& url) {
   pid_t pid;
   const char* argv[] = {"xdg-open", url.c_str(), nullptr};
   if (posix_spawnp(&pid, "xdg-open", nullptr, nullptr, (char* const*)argv, environ) == 0) {
-    // No esperamos: xdg-open vuelve enseguida. Se recoge para no dejar zombis.
+    // We do not wait: xdg-open returns right away. It is reaped so no zombies are left.
     waitpid(pid, nullptr, WNOHANG);
   }
 }
 
 void window_wake() {
-  // write() a un pipe es seguro desde cualquier hilo. Si el pipe está lleno ya hay aviso pendiente.
+  // write() to a pipe is safe from any thread. If the pipe is full a notification is already pending.
   if (g_wake_pipe[1] >= 0) {
     char b = 1;
     ssize_t r = write(g_wake_pipe[1], &b, 1);
@@ -778,7 +885,7 @@ void window_wake() {
   }
 }
 
-// La ventanita aparte (popup.h): en Linux todavía no.
+// The popup (popup.h): not on Linux yet.
 #include "gui/popup.h"
 bool popup_open(WindowHandler*, const PopupSpec&) { return false; }
 void popup_close() {}
@@ -789,7 +896,7 @@ void popup_set_cursor(MouseCursor) {}
 void popup_begin_drag() {}
 bool popup_pos(int*, int*) { return false; }
 
-// El overlay (overlay.h): en Linux todavía no.
+// The overlay (overlay.h): not on Linux yet.
 #include "gui/overlay.h"
 bool overlay_show(const Image&, int, int) { return false; }
 void overlay_hide() {}

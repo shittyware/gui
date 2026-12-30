@@ -87,7 +87,7 @@ void Canvas::draw_disc(const Image& img, float cx, float cy, float angle, float 
       float dx = xx + 0.5f - cx;
       float cover = std::clamp(r - std::sqrt(dx * dx + dy * dy) + 0.5f, 0.0f, 1.0f);
       if (cover <= 0) continue;
-      // Girar el punto al revés para saber qué píxel de la imagen cae acá.
+      // Rotate the point backwards to find which image pixel lands here.
       float sx = cs * dx + sn * dy + ocx, sy = -sn * dx + cs * dy + ocy;
       int x0 = (int)std::floor(sx), y0 = (int)std::floor(sy);
       float fx = sx - x0, fy = sy - y0;
@@ -136,7 +136,7 @@ void Canvas::draw_image(const Image& img, int x, int y, int radius, float opacit
       const uint8_t* p = &img.rgba[((size_t)iy * img.w + ix) * 4];
       float a = p[3] / 255.0f * op;
       if (radius > 0) {
-        // Esquinas redondeadas con antialiasing: distancia al centro del arco.
+        // Antialiased rounded corners: distance to the arc center.
         float cx = -1, cy = -1;
         if (ix < radius) cx = radius - 0.5f; else if (ix >= img.w - radius) cx = img.w - radius - 0.5f;
         if (iy < radius) cy = radius - 0.5f; else if (iy >= img.h - radius) cy = img.h - radius - 0.5f;
@@ -155,10 +155,10 @@ void Canvas::draw_image(const Image& img, int x, int y, int radius, float opacit
 }
 
 namespace {
-// Cuánto del píxel (px, py) (su centro) cae adentro del rectángulo [x0, x1) x [y0, y1) con esas esquinas.
+// How much of pixel (px, py) (its center) falls inside rectangle [x0, x1) x [y0, y1) with those corners.
 float round_cover(float px, float py, float x0, float y0, float x1, float y1, const float rad[4]) {
   if (px < x0 || px > x1 || py < y0 || py > y1) return 0;
-  // La esquina en la que cae, si cae en una: su radio y el centro del arco.
+  // The corner it falls in, if any: its radius and the arc center.
   float r = 0, cx = 0, cy = 0;
   if (px < x0 + rad[0] && py < y0 + rad[0]) r = rad[0], cx = x0 + r, cy = y0 + r;
   else if (px > x1 - rad[1] && py < y0 + rad[1]) r = rad[1], cx = x1 - r, cy = y0 + r;

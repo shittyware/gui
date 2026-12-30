@@ -1,10 +1,10 @@
-// System fallback fonts: when none of the program's fonts has a character (Korean, Japanese, Chinese,
-// symbols), it is looked up in the installed fonts, like browsers do.
+// System fallback fonts: when no font of the program has a character (Korean, Japanese,
+// Chinese, symbols), the installed fonts are searched, like browsers do.
 //   Windows: the system's own fallback list (registry, FontLink\SystemLink) and some well-known ones,
 //            in the Windows Fonts folder.
 //   Linux:   the usual font folders (no fontconfig: the program only needs libc and libX11).
-// A font is read whole only when needed. For each file read we keep which characters it has (basic
-// plane) so it is not read again; if it has the wanted character, it stays loaded.
+// A font is read in full only when needed. For each file read we keep which characters it has (of the
+// basic plane) so it is not read again; if it has the wanted character, it stays loaded.
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -137,7 +137,7 @@ void scan_dir(const std::string& dir, int depth, std::vector<std::string>& files
   closedir(d);
 }
 
-// First the regular text ones and those that cover a lot; bold, italic and odd ones last.
+// Common text fonts and wide-coverage ones first; bold, italic and odd ones last.
 int rank(const std::string& path) {
   std::string l = lower(path.substr(path.rfind('/') + 1));
   int r = 50;
@@ -187,7 +187,7 @@ bool covers(const Candidate& c, uint32_t cp) {
   return cp < 0x10000 && !c.bmp_cover.empty() && (c.bmp_cover[cp >> 3] >> (cp & 7) & 1);
 }
 
-// Reads the file, notes what it has and, if it has `cp`, keeps the face that draws it loaded.
+// Reads the file, records what it has and, if it has `cp`, keeps the face that draws it loaded.
 Font* open_for(Candidate& c, uint32_t cp) {
   std::unique_ptr<Loaded> l(new Loaded);
   if (!read_file(c.path, l->bytes)) {
@@ -227,7 +227,7 @@ Font* font_system_find(uint32_t cp) {
   auto it = s.found.find(cp);
   if (it != s.found.end()) return it->second;
   Font* hit = nullptr;
-  // First the ones already loaded.
+  // Already loaded ones first.
   for (auto& l : s.loaded)
     for (auto& f : l->faces)
       if (!hit && f->has(cp)) hit = f.get();
@@ -235,7 +235,7 @@ Font* font_system_find(uint32_t cp) {
     list_once();
     for (Candidate& c : s.cands) {
       if (c.broken) continue;
-      // A file already read is opened again only if it has the character (or it is outside the basic plane).
+      // A file already read is opened again only if it has the character (or if it is outside the basic plane).
       if (c.read && cp < 0x10000 && !covers(c, cp)) continue;
       if ((hit = open_for(c, cp))) break;
     }

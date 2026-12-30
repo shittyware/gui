@@ -3,28 +3,29 @@
 
 #include "gui/canvas.h"
 
-// The color roles the widgets draw with. The program sets the values.
+// Color roles the widgets draw with. The values come from the program.
+// Each program defines its own palette.
 struct Theme {
   const char* name;
-  Color bg;          // fondo del contenido
-  Color sidebar;     // columna izquierda y barra de título
-  Color hover;       // hover de botones, barra de progreso vacía
-  Color line;        // bordes de 1 px
-  Color text;        // texto principal
-  Color text2;       // texto secundario
-  Color accent;      // links activos, progreso
-  Color close_bg;    // hover del botón cerrar
+  Color bg;          // content background
+  Color sidebar;     // left column and title bar
+  Color hover;       // button hover, empty progress bar
+  Color line;        // 1 px borders
+  Color text;        // main text
+  Color text2;       // secondary text
+  Color accent;      // active links, progress
+  Color close_bg;    // close button hover
   Color close_fg;
   Color error;
-  Color selection;   // fondo del texto seleccionado (fase 2)
-  Color bar_bg;      // barra de reproducción
+  Color selection;   // selected text background
+  Color bar_bg;      // playback bar
   Color bar_fg;
   Color bar_line;
-  Color disc_line;   // borde del CD de la barra
-  Color accent_bg;   // fondo de lo resaltado en acento (el tema que suena, la opción elegida)
-  Color accent_fg;   // texto sobre accent_bg
-  Color on_accent;   // texto e íconos sobre el acento lleno (botones)
-  Color raised;      // cajas sobre el fondo: burbujas, el campo del chat
-  uint8_t text_lut[256];  // corrección de cobertura del texto ("gamma"), distinta en claro y oscuro
+  Color disc_line;   // border of the CD in the bar
+  Color accent_bg;   // background of what is highlighted in accent (the chosen option)
+  Color accent_fg;   // text on accent_bg
+  Color on_accent;   // text and icons on the solid accent (buttons)
+  Color raised;      // boxes on the background: bubbles, the chat field
+  uint8_t text_lut[256];  // text coverage correction ("gamma"), different in light and dark
 };
 

@@ -1,5 +1,5 @@
-// The popup (popup.h) on Win32: a layered WS_POPUP (UpdateLayeredWindow, Windows 2000 and later)
-// so the rounded corners have a smooth edge. No focus and not in the taskbar. Not on 9x.
+// The popup (popup.h) on Win32: layered WS_POPUP (UpdateLayeredWindow, Windows 2000 and later)
+// so the rounded corners have a smooth edge. No focus and not in the taskbar.
 #include <windows.h>
 #include <windowsx.h>
 
@@ -21,7 +21,7 @@
 
 namespace {
 
-// UpdateLayeredWindow is from Windows 2000: 9x lacks it (fetched by hand) and the layered window does not open.
+// UpdateLayeredWindow is from Windows 2000: 9x lacks it (it is fetched by hand) and the layered window does not open.
 typedef BOOL(WINAPI* UlwFn)(HWND, HDC, POINT*, SIZE*, HDC, POINT*, COLORREF, BLENDFUNCTION*, DWORD);
 UlwFn ulw() {
   static const UlwFn f = win_proc<UlwFn>("user32.dll", "UpdateLayeredWindow");
@@ -142,7 +142,7 @@ LRESULT CALLBACK pop_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_SETCURSOR:
       if (LOWORD(lp) == HTCLIENT) {
-        SetCursor(g_cursor ? g_cursor : LoadCursorA(nullptr, MAKEINTRESOURCEA(32512) /* IDC_ARROW */));
+        SetCursor(g_cursor ? g_cursor : LoadCursor(nullptr, IDC_ARROW));
         return TRUE;
       }
       break;
@@ -156,8 +156,11 @@ LRESULT CALLBACK pop_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
       }
       if (!g_tracking) {
+        // Fetched by hand: the popup only opens on Windows 2000+ (ulw()), which has it; so the .exe does not import it.
+        typedef BOOL(WINAPI * Track)(LPTRACKMOUSEEVENT);
+        static const Track track = win_proc<Track>("user32.dll", "TrackMouseEvent");
         TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, hwnd, 0};
-        TrackMouseEvent(&t);
+        if (track) track(&t);
         g_tracking = true;
       }
       send(mouse(WinEvent::MouseMove, lp));
@@ -231,7 +234,9 @@ bool popup_open(WindowHandler* handler, const PopupSpec& spec) {
   // Where it was, if it still fits on some monitor; otherwise, bottom right.
   int x = spec.x, y = spec.y;
   RECT r{x, y, x + spec.w, y + spec.h};
-  if (!spec.has_pos || !MonitorFromRect(&r, MONITOR_DEFAULTTONULL)) {
+  typedef HMONITOR(WINAPI * FromRect)(LPCRECT, DWORD);
+  static const FromRect from_rect = win_proc<FromRect>("user32.dll", "MonitorFromRect");
+  if (!spec.has_pos || !from_rect || !from_rect(&r, MONITOR_DEFAULTTONULL)) {
     RECT work;
     SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
     x = work.right - spec.w - 24;
@@ -270,8 +275,8 @@ void popup_set_layer(PopupLayer layer) {
 }
 
 void popup_set_cursor(MouseCursor c) {
-  // A, by number: works on 9x and NT (32513 IDC_IBEAM, 32649 IDC_HAND, 32512 IDC_ARROW).
-  HCURSOR h = LoadCursorA(nullptr, MAKEINTRESOURCEA(c == CURSOR_IBEAM ? 32513 : c == CURSOR_HAND ? 32649 : 32512));
+  LPCTSTR id = c == CURSOR_IBEAM ? IDC_IBEAM : c == CURSOR_HAND ? IDC_HAND : c == CURSOR_SIZE_WE ? IDC_SIZEWE : IDC_ARROW;
+  HCURSOR h = LoadCursor(nullptr, id);
   if (h != g_cursor) {
     g_cursor = h;
     SetCursor(h);
