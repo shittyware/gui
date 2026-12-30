@@ -322,6 +322,7 @@ class Demo : public WindowHandler {
     view_h_ = h - kLog;
 
     Rect view{kSide, 0, w - kSide, view_h_};
+    view_ = view;
     cv_.push_clip(view);
     page(kSide, -scroll_, w - kSide);
     cv_.pop_clip();
@@ -735,6 +736,16 @@ class Demo : public WindowHandler {
     drag_ = 0;
     int z = zones_.hit(e.x, e.y);
     if (z != pressed_) return;
+    if (z == Z_RICH && sel_a_ == sel_b_) {
+      int l = link_at(e.x, e.y);
+      if (l >= 0) log_ = "link: " + rich_.links[l];
+      return;
+    }
+    click(z);
+  }
+
+  // A click on a button, with the mouse or with Space / Enter on the one that has the keyboard.
+  void click(int z) {
     if (z >= Z_NAV && z < Z_NAV + kPages) {
       go(z - Z_NAV);
     } else if (z > Z_ACTION && z < Z_MODES) {
@@ -742,20 +753,26 @@ class Demo : public WindowHandler {
     } else if (z >= Z_MODES && z < Z_PROGRESS) {
       mode_ = z - Z_MODES;
       log_ = "modes: chose " + std::to_string(mode_);
-    } else if (z == Z_RICH && sel_a_ == sel_b_) {
-      int l = link_at(e.x, e.y);
-      if (l >= 0) log_ = "link: " + rich_.links[l];
     }
   }
 
   void key(const WinEvent& e) {
     caret_on_ = true;
-    // Tab / Shift+Tab: the next / previous field or button on the page; a field comes with its text selected.
+    // Tab / Shift+Tab: the next / previous field or button on the page (not the still samples), scrolled into
+    // view; a field comes with its text selected. Space or Enter on a button clicks it, Esc leaves it.
     if (e.key == KEY_TAB) {
-      if (int z = zones_.next_stop(focus_, (e.mods & KMOD_SHIFT) != 0)) {
+      auto live = [](int z) { return z < Z_STILL; };
+      if (int z = zones_.next_stop(focus_, (e.mods & KMOD_SHIFT) != 0, 0, (size_t)-1, live)) {
         focus_ = z;
         if (TextEdit* f = focused()) f->select_all();
+        if (const Zone* s = zones_.stop(z)) scroll_by((int)std::lround(scroll_to_show(s->r, view_, 24)));
+        log_ = "tab: zone " + std::to_string(z);
       }
+      return;
+    }
+    if (focus_ && !focused() && focus_ != Z_RICH) {
+      if (e.key == KEY_SPACE || e.key == KEY_ENTER) click(focus_);
+      if (e.key == KEY_ESC) focus_ = 0;
       return;
     }
     if (TextEdit* f = focused()) {
@@ -808,6 +825,7 @@ class Demo : public WindowHandler {
   std::string log_ = "arrows or click: change widget";
   int page_ = 0, hover_ = 0, focus_ = 0, pressed_ = 0, drag_ = 0, scroll_ = 0;
   int content_h_ = 0, view_h_ = 0;
+  Rect view_{};  // where the page shows (for Tab's scrolling)
   float left_ = 0, x_ = 0, y_ = 0, w_ = 0;
   bool caret_on_ = true, shot_ = false, dark_ = false;
   int mode_ = 0, count_ = 0;
