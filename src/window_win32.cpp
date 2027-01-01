@@ -233,6 +233,7 @@ int map_key(WPARAM vk) {
     case VK_NEXT: return KEY_PGDN;
     case 'A': return KEY_A;
     case 'C': return KEY_C;
+    case 'S': return KEY_S;
     case 'V': return KEY_V;
     case 'X': return KEY_X;
     case 'Y': return KEY_Y;

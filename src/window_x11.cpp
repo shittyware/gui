@@ -243,6 +243,7 @@ int map_keysym(KeySym ks) {
     case XK_Next: case XK_KP_Next: return KEY_PGDN;
     case XK_a: case XK_A: return KEY_A;
     case XK_c: case XK_C: return KEY_C;
+    case XK_s: case XK_S: return KEY_S;
     case XK_v: case XK_V: return KEY_V;
     case XK_x: case XK_X: return KEY_X;
     case XK_y: case XK_Y: return KEY_Y;
