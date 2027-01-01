@@ -64,7 +64,7 @@ A small C++17 widget library that draws everything itself on a pixel canvas: Tru
 
 ### Rich text
 
-`RichText` is text in runs (style, color role, link). `layout_rich` breaks it into lines for a width (with an indent if wanted), and `draw_rich` draws it with a selection and a hovered link. The layout gives the character at a point, the caret position, word and paragraph ranges for double and triple clicks, and the selected text.
+`RichText` is text in runs (style, color role, link). `append_color` gives a run a color of its own instead of a role (code colored by language, for example). `layout_rich` breaks it into lines for a width (with an indent if wanted), and `draw_rich` draws it with a selection and a hovered link. The layout gives the character at a point, the caret position, word and paragraph ranges for double and triple clicks, and the selected text.
 
 ### Images
 

@@ -21,6 +21,8 @@ struct RichRun {
   TextStyle style;
   InkRole role = InkRole::Text;
   int link = -1;  // index into RichText::links, or -1
+  bool colored = false;  // drawn in `color` instead of the role's (code colored by language, for example)
+  Color color = 0;
 };
 
 struct RichText {
@@ -32,6 +34,8 @@ struct RichText {
   void clear() { text.clear(); runs.clear(); links.clear(); chars = 0; }
   // Appends text with a style. If it matches the previous run, that run is extended.
   void append(std::string_view s, const TextStyle& st, InkRole role = InkRole::Text, int link = -1);
+  // Appends text in a color of its own (0xRRGGBB), the same in light and dark themes.
+  void append_color(std::string_view s, const TextStyle& st, Color color);
   int add_link(std::string url) { links.push_back(std::move(url)); return (int)links.size() - 1; }
   const RichRun& run_at(int ch) const;  // run of character `ch`
 };

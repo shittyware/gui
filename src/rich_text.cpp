@@ -33,7 +33,8 @@ void RichText::append(std::string_view s, const TextStyle& st, InkRole role, int
   if (s.empty()) return;
   text.append(s.data(), s.size());
   chars += count_chars(s);
-  if (!runs.empty() && same_style(runs.back().style, st) && runs.back().role == role && runs.back().link == link) {
+  if (!runs.empty() && same_style(runs.back().style, st) && runs.back().role == role && runs.back().link == link &&
+      !runs.back().colored) {
     runs.back().end = chars;
     return;
   }
@@ -42,6 +43,23 @@ void RichText::append(std::string_view s, const TextStyle& st, InkRole role, int
   r.style = st;
   r.role = role;
   r.link = link;
+  runs.push_back(r);
+}
+
+void RichText::append_color(std::string_view s, const TextStyle& st, Color color) {
+  if (s.empty()) return;
+  text.append(s.data(), s.size());
+  chars += count_chars(s);
+  if (!runs.empty() && same_style(runs.back().style, st) && runs.back().colored && runs.back().color == color &&
+      runs.back().link < 0) {
+    runs.back().end = chars;
+    return;
+  }
+  RichRun r;
+  r.end = chars;
+  r.style = st;
+  r.colored = true;
+  r.color = color;
   runs.push_back(r);
 }
 
@@ -289,7 +307,7 @@ void draw_rich(Canvas& cv, const RichText& t, const RichLayout& L, float ox, flo
       int sub = (int)std::floor((px - ix) * 4);
       const Glyph& g = f->glyph(cp, run.style.size, sub);
       if (g.bmp.empty()) continue;
-      Color c = ink_color(th, run.role);
+      Color c = run.colored ? run.color : ink_color(th, run.role);
       float op = d.opacity;
       if (run.link >= 0 && run.link == d.hover_link) op *= 0.8f;
       cv.blend_mask(ix + g.x0, by + g.y0, g.bmp.data(), g.w, g.h, g.w, c, op, th.text_lut);

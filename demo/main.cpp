@@ -234,6 +234,10 @@ class Demo : public WindowHandler {
     rich_.append("mono", st_.mono_md, InkRole::Accent);
     rich_.append(", gray", st_.body_lg, InkRole::Text2);
     rich_.append(", error", st_.body_lg, InkRole::Error);
+    rich_.append(", ", st_.body_lg);
+    rich_.append_color("int", st_.mono_md, 0x000080);  // colors of its own: code colored by language
+    rich_.append_color(" n = ", st_.mono_md, 0x202020);
+    rich_.append_color("42", st_.mono_md, 0x008080);
     rich_.append(" and ", st_.body_lg);
     rich_.append("a link", st_.body_lg, InkRole::Accent, rich_.add_link("demo:link"));
     rich_.append(". Each line breaks after a space, and awordlongerthantheavailablewidthissplitinthemiddle.\n"
