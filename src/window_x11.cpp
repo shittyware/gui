@@ -449,10 +449,10 @@ void handle(XEvent& ev) {
         else e.wheel = ev.xbutton.button == Button4 ? 1.0f : -1.0f;
         e.mods = mods_of(ev.xbutton.state);
         send(e);
-      } else if (ev.xbutton.button == Button1) {
+      } else if (ev.xbutton.button == Button1 || ev.xbutton.button == Button3) {
         WinEvent e;
         e.type = WinEvent::MouseDown;
-        e.button = 1;
+        e.button = ev.xbutton.button == Button1 ? 1 : 3;
         e.x = ev.xbutton.x;
         e.y = ev.xbutton.y;
         e.mods = mods_of(ev.xbutton.state);
@@ -466,10 +466,10 @@ void handle(XEvent& ev) {
         send(e);
         break;
       }
-      if (ev.xbutton.button == Button1) {
+      if (ev.xbutton.button == Button1 || ev.xbutton.button == Button3) {
         WinEvent e;
         e.type = WinEvent::MouseUp;
-        e.button = 1;
+        e.button = ev.xbutton.button == Button1 ? 1 : 3;
         e.x = ev.xbutton.x;
         e.y = ev.xbutton.y;
         e.mods = mods_of(ev.xbutton.state);

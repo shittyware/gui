@@ -29,7 +29,7 @@ struct WinEvent {
     Resolved,    // a window_resolve lookup finished: its id in `button`, the IPv4 address in `text` ("" if it failed)
   } type = MouseMove;
   int x = 0, y = 0;   // mouse position, in window pixels
-  int button = 0;     // 1 = left
+  int button = 0;     // 1 = left, 3 = right
   int mods = 0;
   int key = KEY_NONE;
   uint32_t cp = 0;

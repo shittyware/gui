@@ -415,6 +415,14 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
 
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP: {  // no capture: a right click is a click, not a drag
+      WinEvent e = mouse_event(msg == WM_RBUTTONDOWN ? WinEvent::MouseDown : WinEvent::MouseUp, lp);
+      e.button = 3;
+      send(e);
+      return 0;
+    }
+
     case WM_MOUSEWHEEL:
     case WM_MOUSEHWHEEL: {
       POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};  // comes in screen coordinates
