@@ -129,7 +129,7 @@ The program decides what changing stop does (saving a field, for example) and wh
 
 ### The window
 
-`window_run(handler, spec)` opens the window and returns when it closes. The handler paints the canvas (`on_paint`) and gets the events: mouse, wheel, keys, characters, paste, timer, resize and focus. Also:
+`window_run(handler, spec)` opens the window and returns when it closes. The handler paints the canvas (`on_paint`) and gets the events: mouse (`button` 1 is the left one, 3 the right one), wheel, keys, characters, paste, timer, resize and focus. Also:
 
 - invalidate the whole window or a rectangle, a timer, `window_wake` from another thread
 - an idle event (`window_set_idle`) to do work in small steps, for programs without threads

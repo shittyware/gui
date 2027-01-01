@@ -282,7 +282,12 @@ class Demo : public WindowHandler {
   void on_event(const WinEvent& e) override {
     switch (e.type) {
       case WinEvent::MouseMove: mouse_move(e); break;
-      case WinEvent::MouseDown: if (e.button == 1) mouse_down(e); break;
+      case WinEvent::MouseDown:
+        if (e.button == 1) mouse_down(e);
+        else if (e.button == 3)
+          log_ = "right click at " + std::to_string(e.x) + ", " + std::to_string(e.y) + " (zone " +
+                 std::to_string(zones_.hit(e.x, e.y)) + ")";
+        break;
       case WinEvent::MouseUp: if (e.button == 1) mouse_up(e); break;
       case WinEvent::MouseLeave: hover_ = 0; break;
       case WinEvent::Wheel: scroll_by((int)std::lround(-e.wheel * 48)); break;
