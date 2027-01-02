@@ -200,6 +200,7 @@ enum {
   Z_MODES = 300,
   Z_PROGRESS = 400,
   Z_RICH = 500,
+  Z_BUTTON = 600,       // + i: the buttons to try (and their tooltips)
   Z_STILL = 9000,       // the still samples: not clickable
 };
 
@@ -247,16 +248,16 @@ class Demo : public WindowHandler {
 
   // --- Drawing -----------------------------------------------------------------
 
-  static constexpr int kPages = 10;
+  static constexpr int kPages = 11;
   const char* page_name(int p) const {
     static const char* const names[kPages] = {"text", "colors", "icons", "field", "action",
-                                              "modes", "progress", "rich text", "images", "shapes"};
+                                              "modes", "progress", "rich text", "images", "shapes", "buttons"};
     return names[p];
   }
   // The PNG's name: no spaces.
   static const char* page_file(int p) {
     static const char* const names[kPages] = {"text", "colors", "icons", "field", "action",
-                                              "modes", "progress", "rich_text", "images", "shapes"};
+                                              "modes", "progress", "rich_text", "images", "shapes", "buttons"};
     return names[p];
   }
 
@@ -302,7 +303,10 @@ class Demo : public WindowHandler {
       case WinEvent::Paste:
         if (TextEdit* f = focused()) edited(f->paste(e.text));
         break;
-      case WinEvent::Timer: caret_on_ = !caret_on_; break;
+      case WinEvent::Timer:
+        caret_on_ = !caret_on_;
+        tips_.update(hover_, (uint32_t)now_ms());
+        break;
       case WinEvent::FocusLost: drag_ = 0; break;
       case WinEvent::Resize: scroll_by(0); break;
       default: return;
@@ -328,6 +332,7 @@ class Demo : public WindowHandler {
     cv_.resize(w, h);
     cv_.clear(th().bg);
     zones_.clear();
+    tip_.clear();
     view_h_ = h - kLog;
 
     Rect view{kSide, 0, w - kSide, view_h_};
@@ -351,6 +356,7 @@ class Demo : public WindowHandler {
     cv_.fill_rect(Rect{kSide, h - kLog, w - kSide, kLog}, th().sidebar);
     g.hline(kSide, h - kLog, w - kSide, th().line);
     g.text(st_.mono_sm, kSide + kPad, h - kLog + 8.0f, ellipsize(st_.mono_sm, log_, w - kSide - 2.0f * kPad), th().text2);
+    if (!tip_.empty()) g.tooltip(mouse_x_, mouse_y_, tip_, st_.body_sm, Rect{0, 0, w, h});
   }
 
   // `y_` goes down as things are drawn; x_ and w_ are the column of the samples.
@@ -373,6 +379,7 @@ class Demo : public WindowHandler {
       case 7: page_rich(); break;
       case 8: page_images(); break;
       case 9: page_shapes(); break;
+      case 10: page_buttons(); break;
     }
     content_h_ = (int)std::ceil(y_ - top) + kPad;
   }
@@ -608,6 +615,39 @@ class Demo : public WindowHandler {
     next(42);
   }
 
+  // Push buttons, with a label or a picture, in every state; the ones to try have tooltips.
+  void page_buttons() {
+    Image pic = image_scale(st_.dot32, 16, 16);
+    const char* states[] = {"normal", "hot", "pushed", "off"};
+    label("button");
+    for (int i = 0; i < 4; ++i) {
+      int z = i == 3 ? 0 : Z_STILL + i;
+      Gui g{cv_, th(), zones_, i == 1 || i == 2 ? z : 0, nullptr, i == 2 ? z : 0, 0};
+      g.button(Rect{(int)x_ + i * 112, (int)y_, 96, 26}, states[i], st_.body_sm, z, false);
+    }
+    next(26);
+    label("image_button");
+    for (int i = 0; i < 4; ++i) {
+      int z = i == 3 ? 0 : Z_STILL + i;
+      Gui g{cv_, th(), zones_, i == 1 || i == 2 ? z : 0, nullptr, i == 2 ? z : 0, 0};
+      g.image_button(Rect{(int)x_ + i * 112, (int)y_, 26, 26}, pic, z);
+    }
+    next(26);
+    label("tooltip");
+    gui(0).tooltip((int)x_, (int)y_ - 20, "what the button does", st_.body_sm, Rect{0, 0, 100000, 100000});
+    next(26);
+    label("try it");
+    static const char* const tips[] = {"a dot", "another dot", "a third one"};
+    for (int i = 0; i < 3; ++i) {
+      Rect r{(int)x_ + i * 34, (int)y_, 26, 26};
+      Gui{cv_, th(), zones_, hover_, nullptr, pressed_, focus_}.image_button(r, pic, Z_BUTTON + i);
+      if (tips_.shown() == Z_BUTTON + i) tip_ = tips[i];
+    }
+    next(26);
+    note("Rest the mouse on one: after a moment its tooltip shows under the mouse, and goes when the mouse "
+         "leaves or clicks (TipTimer).");
+  }
+
   void page_shapes() {
     const Theme& t = th();
     auto box = [&](int i, int h = 48) { return Rect{(int)x_ + i * 112, (int)y_, 96, h}; };
@@ -695,6 +735,9 @@ class Demo : public WindowHandler {
     if (drag_ == Z_PROGRESS) progress_at(e.x);
     if (drag_ == Z_RICH) sel_b_ = rich_lay_.hit(e.x - rich_x_, e.y - rich_y_);
     hover_ = zones_.hit(e.x, e.y);
+    mouse_x_ = e.x;
+    mouse_y_ = e.y;
+    tips_.update(hover_, (uint32_t)now_ms());
     hover_link_ = hover_ == Z_RICH ? link_at(e.x, e.y) : -1;
     bool hand = hover_link_ >= 0 || (hover_ && hover_ < Z_STILL && !is_field(hover_) && hover_ != Z_RICH);
     window_set_cursor(hand ? CURSOR_HAND : is_field(hover_) || hover_ == Z_RICH ? CURSOR_IBEAM : CURSOR_ARROW);
@@ -718,6 +761,7 @@ class Demo : public WindowHandler {
 
   void mouse_down(const WinEvent& e) {
     int z = zones_.hit(e.x, e.y);
+    tips_.hide();
     int clicks = count_clicks(e);
     focus_ = 0;
     pressed_ = z;
@@ -759,6 +803,8 @@ class Demo : public WindowHandler {
       go(z - Z_NAV);
     } else if (z > Z_ACTION && z < Z_MODES) {
       log_ = "action: click on zone " + std::to_string(z) + " (" + std::to_string(++count_) + " so far)";
+    } else if (z >= Z_BUTTON && z < Z_BUTTON + 3) {
+      log_ = "image_button: " + std::to_string(z - Z_BUTTON);
     } else if (z >= Z_MODES && z < Z_PROGRESS) {
       mode_ = z - Z_MODES;
       log_ = "modes: chose " + std::to_string(mode_);
@@ -831,6 +877,9 @@ class Demo : public WindowHandler {
   RichLayout rich_lay_;
   float rich_x_ = 0, rich_y_ = 0;
   int sel_a_ = 0, sel_b_ = 0, hover_link_ = -1;
+  TipTimer tips_;
+  std::string tip_;  // the tooltip of this frame (the button under the mouse, after a moment)
+  int mouse_x_ = 0, mouse_y_ = 0;
   std::string log_ = "arrows or click: change widget";
   int page_ = 0, hover_ = 0, focus_ = 0, pressed_ = 0, drag_ = 0, scroll_ = 0;
   int content_h_ = 0, view_h_ = 0;

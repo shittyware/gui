@@ -42,6 +42,7 @@ float draw_text(Canvas& cv, const TextStyle& st, float x, float baseline, std::s
 }
 
 float baseline_for(const TextStyle& st, float line_top, float line_height) {
+  if (!st.font) return line_top;  // no font (a button with only a picture): no text either
   float asc = st.font->ascent(st.size), desc = st.font->descent(st.size);
   float half_leading = (line_height - (asc + desc)) / 2;
   return line_top + half_leading + asc;

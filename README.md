@@ -97,6 +97,11 @@ A small C++17 widget library that draws everything itself on a pixel canvas: Tru
 Painted by the skin (see below):
 
 - `button`, `checkbox`, `combo` (a drop-down box; the program draws its list with `popup` and `row`)
+- `image_button`: a push button with a picture in place of the label (faded when disabled)
+- `tooltip`: a line of text in a small box under the mouse, kept inside the window; drawn last, over
+  everything. `TipTimer` says when: after the mouse rests on the same zone for a moment (600 ms), until it
+  leaves it; a click hides it until the mouse goes elsewhere. The program feeds it the zone under the mouse
+  on every move and on a timer, and repaints when `update()` returns true
 - `field_box`: a `TextEdit` inside a framed box
 - `tabs`: a row of tabs over a page
 - `window`: a frame with a title bar and a close button, for a dialog drawn inside the window
@@ -106,7 +111,7 @@ Painted by the skin (see below):
 
 ### Skins
 
-`Skin` (`skin.h`) is a class with one virtual function per classic widget: button, field frame, tab, check box, combo, popup, row, scroll bar and the boxes. `Gui::skin` picks one for the frame; without one, `default_skin()` draws them flat with the theme's colors. A program subclasses it for its own look (a Windows 95 look with bevels, for example) without touching the library.
+`Skin` (`skin.h`) is a class with one virtual function per classic widget: button, field frame, tab, check box, combo, popup, row, scroll bar, tooltip, a dialog's title bar and its close button, and the boxes. `Gui::skin` picks one for the frame; without one, `default_skin()` draws them flat with the theme's colors. A program subclasses it for its own look (a Windows 95 look with bevels, for example) without touching the library.
 
 ### Clickable zones
 

@@ -172,6 +172,55 @@ int Gui::button_width(std::string_view label, const TextStyle& st) const {
   return (int)text_width(st, label) + 2 * sk().button_pad();
 }
 
+void Gui::image_button(const Rect& r, const Image& img, int zone, bool on) {
+  static const TextStyle none{};
+  int flags = 0;
+  if (!zone) flags |= W_OFF;
+  if (zone && hover == zone) flags |= W_HOT;
+  bool down = on || (zone && pressed == zone && hover == zone);
+  if (down) flags |= W_DOWN;
+  sk().button(*this, r, "", none, flags);
+  if (!img.empty()) {
+    int d = down ? 1 : 0;  // pushed in: the picture goes with it
+    cv.draw_image(img, r.x + (r.w - img.w) / 2 + d, r.y + (r.h - img.h) / 2 + d, 0, zone ? 1.0f : 0.4f);
+  }
+  if (zone) zones.add(r, zone);
+}
+
+void Gui::tooltip(int x, int y, std::string_view text, const TextStyle& st, const Rect& bounds) {
+  if (text.empty()) return;
+  int pad = sk().tooltip_pad();
+  int w = (int)std::ceil(text_width(st, text)) + 2 * pad, h = (int)std::ceil(st.line_height) + 6;
+  int bx = x, by = y + 20;  // under the arrow of the mouse
+  if (bx + w > bounds.right()) bx = bounds.right() - w;
+  if (bx < bounds.x) bx = bounds.x;
+  if (by + h > bounds.bottom()) by = y - h - 4;  // no room below: above the mouse
+  if (by < bounds.y) by = bounds.y;
+  sk().tooltip(*this, Rect{bx, by, w, h}, text, st);
+}
+
+bool TipTimer::update(int zone, uint32_t now_ms) {
+  if (zone != zone_) {
+    bool was = shown_;
+    zone_ = zone;
+    since_ = now_ms;
+    shown_ = blocked_ = false;
+    return was;
+  }
+  if (!shown_ && !blocked_ && zone_ && now_ms - since_ >= delay_) {
+    shown_ = true;
+    return true;
+  }
+  return false;
+}
+
+bool TipTimer::hide() {
+  bool was = shown_;
+  shown_ = false;
+  blocked_ = true;
+  return was;
+}
+
 void Gui::field_box(TextEdit& f, int zone, const Rect& box, bool focused, bool caret_on, float* fx, float* fy) {
   sk().field_frame(*this, box, focused ? W_FOCUS : 0);
   *fx = (float)box.x + 6;
@@ -191,7 +240,12 @@ void Gui::combo(const Rect& r, std::string_view text, const TextStyle& st, Color
 Rect Gui::window(const Rect& r, std::string_view title, const TextStyle& st, int close_zone) {
   Rect tb = sk().window(*this, r, title, st);
   int cb = tb.h - 4;
-  button(Rect{tb.right() - cb - 3, tb.y + 2, cb + 2, cb}, "x", st, close_zone);
+  Rect b{tb.right() - cb - 3, tb.y + 2, cb + 2, cb};
+  int flags = 0;
+  if (close_zone && hover == close_zone) flags |= W_HOT;
+  if (close_zone && pressed == close_zone && hover == close_zone) flags |= W_DOWN;
+  sk().window_close(*this, b, st, flags);
+  if (close_zone) zones.add(b, close_zone);
   return tb;
 }
 

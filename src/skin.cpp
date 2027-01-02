@@ -105,6 +105,17 @@ void Skin::combo(Gui& g, const Rect& r, std::string_view text, const TextStyle& 
          ellipsize(st, text, (float)(r.w - 30)), text_color);
 }
 
+void Skin::window_close(Gui& g, const Rect& r, const TextStyle& st, int flags) const { button(g, r, "x", st, flags); }
+
+void Skin::tooltip(Gui& g, const Rect& box, std::string_view text, const TextStyle& st) const {
+  g.cv.fill_rect(box, g.th.raised);
+  frame(g.cv, box, g.th.line);
+  int pad = tooltip_pad();
+  g.text(st, (float)box.x + pad, std::round(box.y + (box.h - st.line_height) / 2), text, g.th.text);
+}
+
+int Skin::tooltip_pad() const { return 5; }
+
 Rect Skin::popup(Gui& g, const Rect& r) const {
   g.cv.fill_rect(r, g.th.raised);
   frame(g.cv, r, g.th.line);

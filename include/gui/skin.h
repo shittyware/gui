@@ -46,6 +46,8 @@ class Skin {
   virtual void group_frame(Gui& g, const Rect& r, int gap_x0, int gap_x1) const;
   // A dialog: its frame and its title bar (with the title). Returns the title bar's rectangle.
   virtual Rect window(Gui& g, const Rect& r, std::string_view title, const TextStyle& st) const;
+  // The close button at the right of that title bar (W_HOT, W_DOWN).
+  virtual void window_close(Gui& g, const Rect& r, const TextStyle& st, int flags) const;
   // A tab, and the page under the tabs. The active tab is joined to the page (page_y: the page's top).
   virtual void tab_page(Gui& g, const Rect& page) const;
   virtual void tab(Gui& g, const Rect& r, std::string_view label, const TextStyle& st, bool active, int page_y) const;
@@ -60,6 +62,10 @@ class Skin {
   // The dotted guide of a tree, x fixed, from y down h pixels.
   virtual void tree_guide(Gui& g, int x, int y, int h) const;
   virtual void scrollbar(Gui& g, const Rect& track, const Rect& thumb) const;
+  // A tooltip's box with its text (one line), the box already placed and sized by Gui::tooltip.
+  virtual void tooltip(Gui& g, const Rect& box, std::string_view text, const TextStyle& st) const;
+  // Room around a tooltip's text, on each side.
+  virtual int tooltip_pad() const;
 };
 
 // The flat look, for a Gui that names no skin.

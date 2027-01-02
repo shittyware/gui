@@ -61,6 +61,24 @@ class Zones {
 // `margin` to spare. 0 if it already shows.
 float scroll_to_show(const Rect& r, const Rect& view, float margin);
 
+// When a tooltip shows: after the mouse rests `delay_ms` on the same zone, until it leaves it; a click hides
+// it until the mouse goes to another zone (as Windows does). The program feeds it the zone under the mouse
+// (on every move and on a timer) and repaints when update() says what shows changed.
+class TipTimer {
+ public:
+  explicit TipTimer(uint32_t delay_ms = 600) : delay_(delay_ms) {}
+  bool update(int zone, uint32_t now_ms);
+  // A click: the tip goes. true if one was showing.
+  bool hide();
+  // The zone whose tip shows; 0: none.
+  int shown() const { return shown_ ? zone_ : 0; }
+
+ private:
+  uint32_t delay_, since_ = 0;
+  int zone_ = 0;
+  bool shown_ = false, blocked_ = false;
+};
+
 // What drawing a frame needs: where, with which colors, where to record the zones, which one is under the
 // mouse and which one the mouse is pressing, and how widgets look (null = default_skin()).
 struct Gui {
@@ -115,6 +133,12 @@ struct Gui {
   // A push button. zone 0 = disabled. `on`: a toggle that is on (drawn pushed in).
   void button(const Rect& r, std::string_view label, const TextStyle& st, int zone, bool on = false);
   int button_width(std::string_view label, const TextStyle& st) const;
+  // A push button with a picture (16x16, say) in its middle in place of a label; disabled (zone 0), the
+  // picture is faded. Pair it with a tooltip that says what it does.
+  void image_button(const Rect& r, const Image& img, int zone, bool on = false);
+  // A tooltip: `text` in a small box just under the mouse at (x, y), moved to stay inside `bounds` (the
+  // window). Draw it last, over everything. When, is TipTimer's business.
+  void tooltip(int x, int y, std::string_view text, const TextStyle& st, const Rect& bounds);
   // A text field in its box; *fx, *fy get where its text starts (for the mouse).
   void field_box(TextEdit& f, int zone, const Rect& box, bool focused, bool caret_on, float* fx, float* fy);
   // A check box at (x, y), sk().checkbox_size() square. The caller adds the zone (usually with its label).
